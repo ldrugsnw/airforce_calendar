@@ -21,18 +21,44 @@ describe('월간 달력', () => {
   afterEach(() => vi.useRealTimers())
   beforeEach(() => saveAppState({ leaveGrants: [], leaveUsages: [], outings: [] }))
 
-  it('연도를 넘겨 배정하고 재정렬·삭제한 뒤 전체 기간을 한 번에 저장한다', async () => {
+  it('달력과 일정 패널 아래의 FAB로 등록을 열고 닫는다', () => {
+    render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
+
+    const panel = screen.getByRole('region', { name: '선택한 일정' })
+    const fab = screen.getByRole('button', { name: '일정 등록' })
+    expect(panel.compareDocumentPosition(fab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(fab).toHaveAttribute('aria-controls', panel.id)
+    expect(fab).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(fab)
+    expect(fab).not.toBeInTheDocument()
+    const close = within(panel).getByRole('button', { name: '등록 닫기' })
+    expect(close).toHaveAttribute('aria-expanded', 'true')
+    expect(within(panel).getByRole('group', { name: '등록할 일정 종류' })).toBeInTheDocument()
+
+    fireEvent.click(close)
+    expect(screen.getByRole('button', { name: '일정 등록' })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(panel).queryByRole('group', { name: '등록할 일정 종류' })).not.toBeInTheDocument()
+  })
+
+  it('FAB에서 시작해 연도를 넘겨 배정하고 재정렬·삭제한 뒤 전체 기간을 한 번에 저장한다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-14T00:00:00.000Z'))
     const grants: LeaveGrant[] = [
       { id: 'official', type: 'official', days: 1, acquiredDate: null, reason: '', memo: '', createdAt: '', updatedAt: '' },
       { id: 'annual', type: 'annual', days: 4, acquiredDate: null, reason: '정기 연가', memo: '', createdAt: '', updatedAt: '' },
     ]
     saveAppState({ leaveGrants: grants, leaveUsages: [], outings: [] })
-    render(<MemoryRouter initialEntries={['/calendar?start=2026-12-30']}><App /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
 
+    startRegistration('휴가')
+    fireEvent.click(screen.getByRole('button', { name: '2026년 12월 30일' }))
     fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
     fireEvent.click(screen.getByRole('button', { name: '2027년 1월 2일' }))
+    expect(screen.queryByRole('button', { name: '일정 등록' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '계속' }))
     const save = screen.getByRole('button', { name: '휴가 일정 저장' })
+    expect(screen.queryByRole('button', { name: '일정 등록' })).not.toBeInTheDocument()
     expect(save).toBeDisabled()
     fireEvent.change(screen.getByLabelText('사용할 보유 휴가'), { target: { value: 'official' } })
     expect(screen.getByText('총 4일 · 미배정 3일')).toBeInTheDocument()
