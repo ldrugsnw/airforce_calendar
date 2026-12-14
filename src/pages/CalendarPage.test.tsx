@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { App } from '../app/App'
 import type { LeaveGrant } from '../domain/leave'
@@ -20,6 +20,67 @@ function startRegistration(type: '휴가' | '외출') {
 describe('월간 달력', () => {
   afterEach(() => vi.useRealTimers())
   beforeEach(() => saveAppState({ leaveGrants: [], leaveUsages: [], outings: [] }))
+
+  it('연도를 넘겨 배정하고 재정렬·삭제한 뒤 전체 기간을 한 번에 저장한다', async () => {
+    const grants: LeaveGrant[] = [
+      { id: 'official', type: 'official', days: 1, acquiredDate: null, reason: '', memo: '', createdAt: '', updatedAt: '' },
+      { id: 'annual', type: 'annual', days: 4, acquiredDate: null, reason: '정기 연가', memo: '', createdAt: '', updatedAt: '' },
+    ]
+    saveAppState({ leaveGrants: grants, leaveUsages: [], outings: [] })
+    render(<MemoryRouter initialEntries={['/calendar?start=2026-12-30']}><App /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
+    fireEvent.click(screen.getByRole('button', { name: '2027년 1월 2일' }))
+    fireEvent.click(screen.getByRole('button', { name: '계속' }))
+    const save = screen.getByRole('button', { name: '휴가 일정 저장' })
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('사용할 보유 휴가'), { target: { value: 'official' } })
+    expect(screen.getByText('총 4일 · 미배정 3일')).toBeInTheDocument()
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: 'annual' } })
+    const allocations = screen.getByRole('list', { name: '휴가 배정 순서' })
+    expect(within(allocations).getByText('2026-12-31 ~ 2027-01-02')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '2번째 배정 위로 이동' }))
+    expect(within(allocations).getByText('2026-12-30 ~ 2027-01-01')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '2번째 배정 삭제' }))
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: 'official' } })
+    expect(screen.getByText('총 4일 · 미배정 0일')).toBeInTheDocument()
+    expect(save).toBeEnabled()
+
+    const write = vi.spyOn(Storage.prototype, 'setItem')
+    try {
+      write.mockImplementationOnce(() => { throw new DOMException('full', 'QuotaExceededError') })
+      await clickAndFlush(save)
+      expect(screen.getByRole('alert')).toHaveTextContent('기기에 저장하지 못했습니다')
+      expect(screen.getByRole('list', { name: '휴가 배정 순서' })).toBeInTheDocument()
+      expect(screen.getByLabelText('1번째 배정 일수')).toHaveValue(3)
+      expect(JSON.parse(localStorage.getItem(APP_STORAGE_KEY)!).leaveUsages).toEqual([])
+
+      write.mockClear()
+      await clickAndFlush(save)
+      expect(write).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(localStorage.getItem(APP_STORAGE_KEY)!).leaveUsages).toMatchObject([
+        { leaveGrantId: 'annual', startDate: '2026-12-30', endDate: '2027-01-01' },
+        { leaveGrantId: 'official', startDate: '2027-01-02', endDate: '2027-01-02' },
+      ])
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('양 끝 날짜가 비어 있어도 내부의 기존 외출을 계속 단계 전에 알려준다', () => {
+    saveAppState({
+      leaveGrants: [{ id: 'annual', type: 'annual', days: 5, acquiredDate: null, reason: '', memo: '', createdAt: '', updatedAt: '' }],
+      leaveUsages: [],
+      outings: [{ id: 'outing', date: '2026-12-31', reason: '개인 용무', canceled: false, canceledAt: null, createdAt: '', updatedAt: '' }],
+    })
+    render(<MemoryRouter initialEntries={['/calendar?start=2026-12-30']}><App /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
+    fireEvent.click(screen.getByRole('button', { name: '2027년 1월 1일' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('2026-12-31에 외출이 등록되어')
+    expect(screen.getByRole('button', { name: '계속' })).toBeDisabled()
+  })
 
   it('제목에서 연도와 월만 선택해 이동하고 선택 중인 휴가 시작일을 유지한다', () => {
     vi.useFakeTimers()

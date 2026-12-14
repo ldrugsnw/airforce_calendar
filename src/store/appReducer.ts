@@ -1,5 +1,5 @@
 import type { LeaveGrant } from '../domain/leave'
-import type { LeaveUsage } from '../domain/leaveUsage'
+import { planLeaveRegistration, type LeaveRegistration, type LeaveUsage } from '../domain/leaveUsage'
 import type { Outing } from '../domain/outing'
 
 export type AppState = {
@@ -13,6 +13,7 @@ export type AppAction =
   | { type: 'leaveGrant/updated'; payload: LeaveGrant }
   | { type: 'leaveGrant/deleted'; payload: { id: string } }
   | { type: 'leaveUsage/added'; payload: LeaveUsage }
+  | { type: 'leaveUsage/registered'; requestId: string; registration: LeaveRegistration; createdAt: string }
   | { type: 'leaveUsage/updated'; payload: LeaveUsage }
   | { type: 'leaveUsage/canceled'; payload: { id: string; canceledAt: string } }
   | { type: 'outing/added'; payload: Outing }
@@ -54,6 +55,21 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         leaveUsages: [...state.leaveUsages, action.payload],
       }
+    case 'leaveUsage/registered': {
+      const { registration, createdAt } = action
+      const plan = planLeaveRegistration(registration, state.leaveGrants, state.leaveUsages, state.outings)
+      if (!plan.canSave) return state
+      const usages = plan.segments.flatMap(({ id, leaveGrantId, range }) => range ? [{
+        id,
+        leaveGrantId,
+        ...range,
+        canceled: false,
+        canceledAt: null,
+        createdAt,
+        updatedAt: createdAt,
+      }] : [])
+      return { ...state, leaveUsages: [...state.leaveUsages, ...usages] }
+    }
     case 'leaveUsage/updated':
       return {
         ...state,

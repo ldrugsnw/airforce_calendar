@@ -28,10 +28,14 @@ import { getLeaveTypeLabel } from '../domain/leave'
 import {
   createContinuousLeaveSchedules,
   getContinuousLeaveScheduleForUsage,
+  planLeaveRegistration,
+  validateLeaveRange,
   validateLeaveUsage,
+  type LeaveAllocation,
   type LeaveUsage,
 } from '../domain/leaveUsage'
 import { validateOuting, type Outing } from '../domain/outing'
+import type { AppAction } from '../store/appReducer'
 import { useAppDispatch, useAppState } from '../store/appStateContext'
 
 const textButton = 'min-h-11 whitespace-nowrap rounded-xl px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50'
@@ -75,6 +79,13 @@ export function CalendarPage() {
   const [outingReason, setOutingReason] = useState('')
   const [editingLeaveUsageId, setEditingLeaveUsageId] = useState<string | null>(null)
   const [selectedLeaveGrantId, setSelectedLeaveGrantId] = useState('')
+  const [allocations, setAllocations] = useState<LeaveAllocation[]>([])
+  const [isSavingRegistration, setIsSavingRegistration] = useState(false)
+  const savingRegistrationRef = useRef(false)
+  const registrationAttempt = useRef<{
+    key: string
+    action: Extract<AppAction, { type: 'leaveUsage/registered' }>
+  } | null>(null)
   const [interactionMode, setInteractionMode] = useState<'browse' | 'choose' | 'leave' | 'outing'>(
     linkedStartDate || searchParams.get('register') === 'leave' ? 'leave' : 'browse',
   )
@@ -123,6 +134,16 @@ export function CalendarPage() {
   const isRegistering = interactionMode !== 'browse'
   const canChooseDate = !isEditing && !isLeaveFormOpen
   const isOutingFormVisible = Boolean(startDate && (interactionMode === 'outing' || editingOuting))
+  const registration = interactionMode === 'leave' && startDate && endDate
+    ? { startDate, endDate, allocations }
+    : null
+  const rangeValidation = registration && !isLeaveFormOpen
+    ? validateLeaveRange(registration, leaveUsages, outings)
+    : null
+  const rangeError = rangeValidation?.valid === false ? rangeValidation.message : undefined
+  const registrationPlan = registration && isLeaveFormOpen
+    ? planLeaveRegistration(registration, leaveGrants, leaveUsages, outings)
+    : null
 
   function focusPanel() {
     requestAnimationFrame(() => {
@@ -136,6 +157,8 @@ export function CalendarPage() {
     setStartDate(null)
     setEndDate(null)
     setSelectedLeaveGrantId('')
+    setAllocations([])
+    registrationAttempt.current = null
     setIsLeaveFormOpen(false)
     setOutingReason('')
     setFormMessage(null)
@@ -306,7 +329,49 @@ export function CalendarPage() {
     setFormMessage({ type: 'success', text: '외출 일정이 취소되었습니다.' })
   }
 
+  async function saveLeaveRegistration() {
+    if (savingRegistrationRef.current || !registration || !registrationPlan?.canSave) return
+
+    const key = JSON.stringify(registration)
+    const attempt = registrationAttempt.current?.key === key
+      ? registrationAttempt.current
+      : {
+          key,
+          action: {
+            type: 'leaveUsage/registered' as const,
+            requestId: crypto.randomUUID(),
+            registration: {
+              ...registration,
+              allocations: registration.allocations.map((allocation) => ({
+                ...allocation,
+                id: crypto.randomUUID(),
+              })),
+            },
+            createdAt: new Date().toISOString(),
+          },
+        }
+    registrationAttempt.current = attempt
+    savingRegistrationRef.current = true
+    setIsSavingRegistration(true)
+    setFormMessage(null)
+    try {
+      const result = await dispatch(attempt.action)
+      if (!result.ok) {
+        if (result.code !== 'NETWORK_ERROR') registrationAttempt.current = null
+        setFormMessage({ type: 'error', text: result.message })
+        return
+      }
+      showSavedLeaveUsage(attempt.action.registration.allocations[0].id, registration.startDate)
+    } catch {
+      setFormMessage({ type: 'error', text: '저장 결과를 확인하지 못했습니다. 다시 저장해주세요.' })
+    } finally {
+      savingRegistrationRef.current = false
+      setIsSavingRegistration(false)
+    }
+  }
+
   async function saveLeaveUsage() {
+    if (!editingLeaveUsage) return
     if (!startDate || !endDate) {
       setFormMessage({
         type: 'error',
@@ -338,37 +403,36 @@ export function CalendarPage() {
 
     const now = new Date().toISOString()
     const leaveUsage: LeaveUsage = {
-      id: editingLeaveUsage?.id ?? crypto.randomUUID(),
+      ...editingLeaveUsage,
       leaveGrantId: selectedLeaveGrantId,
       startDate,
       endDate,
-      canceled: editingLeaveUsage?.canceled ?? false,
-      canceledAt: editingLeaveUsage?.canceledAt ?? null,
-      createdAt: editingLeaveUsage?.createdAt ?? now,
       updatedAt: now,
     }
 
     const result = await dispatch({
-      type: editingLeaveUsage ? 'leaveUsage/updated' : 'leaveUsage/added',
+      type: 'leaveUsage/updated',
       payload: leaveUsage,
     })
     if (!result.ok) {
       setFormMessage({ type: 'error', text: result.message })
       return
     }
+    showSavedLeaveUsage(leaveUsage.id, leaveUsage.startDate, true)
+  }
+
+  function showSavedLeaveUsage(id: string, savedStartDate: CalendarDate, edited = false) {
     clearRegistration()
     setInteractionMode('browse')
-    setSelectedLeaveUsageId(leaveUsage.id)
-    setSearchParams({ usage: leaveUsage.id }, { replace: true })
+    setSelectedLeaveUsageId(id)
+    setSearchParams({ usage: id }, { replace: true })
     setEditingLeaveUsageId(null)
-    setActiveDate(leaveUsage.startDate)
+    setActiveDate(savedStartDate)
     setShowDetails(false)
-    setVisibleMonth(getCalendarMonth(leaveUsage.startDate))
+    setVisibleMonth(getCalendarMonth(savedStartDate))
     setFormMessage({
       type: 'success',
-      text: editingLeaveUsage
-        ? '휴가 사용 일정이 수정되었습니다.'
-        : '휴가 사용 일정이 저장되었습니다.',
+      text: edited ? '휴가 사용 일정이 수정되었습니다.' : '휴가 사용 일정이 저장되었습니다.',
     })
     focusPanel()
   }
@@ -467,6 +531,7 @@ export function CalendarPage() {
             aria-controls="calendar-schedule"
             aria-expanded={isRegistering}
             className={isRegistering ? textButton : primaryButton}
+            disabled={isSavingRegistration}
             onClick={toggleRegistration}
             type="button"
           >
@@ -598,6 +663,7 @@ export function CalendarPage() {
             {endDate && (
               <button
                 className={primaryButton}
+                disabled={Boolean(rangeError)}
                 onClick={() => {
                   setIsLeaveFormOpen(true)
                   setFormMessage(null)
@@ -613,19 +679,20 @@ export function CalendarPage() {
             </button>
           </div>
         )}
-        {interactionMode === 'leave' && isLeaveFormOpen && startDate && endDate && (
+        {registration && registrationPlan && (
           <LeaveUsageCreateForm
-            endDate={endDate}
             errorMessage={formMessage?.type === 'error' ? formMessage.text : undefined}
-            grantId={selectedLeaveGrantId}
-            grantOptions={availableLeaveGrantOptions}
-            onGrantChange={(grantId) => {
-              setSelectedLeaveGrantId(grantId)
+            grants={leaveGrants}
+            isSaving={isSavingRegistration}
+            leaveReturnTo={leaveReturnTo}
+            onChange={(nextAllocations) => {
+              setAllocations(nextAllocations)
               setFormMessage(null)
             }}
             onReset={resetLeaveUsageSelection}
-            onSave={saveLeaveUsage}
-            startDate={startDate}
+            onSave={saveLeaveRegistration}
+            plan={registrationPlan}
+            registration={registration}
           />
         )}
         {editingLeaveUsage && (
@@ -669,8 +736,10 @@ export function CalendarPage() {
             reason={outingReason}
           />
         )}
-        {formMessage?.type === 'error' && canChooseDate && !isOutingFormVisible && (
-          <p className="mt-2 text-sm font-medium text-red-600" role="alert">{formMessage.text}</p>
+        {canChooseDate && !isOutingFormVisible && (formMessage?.type === 'error' || rangeError) && (
+          <p className="mt-2 text-sm font-medium text-red-600" role="alert">
+            {formMessage?.type === 'error' ? formMessage.text : rangeError}
+          </p>
         )}
         {formMessage?.type === 'success' && (
           <p className="mt-2 text-sm font-semibold text-emerald-700" role="status">{formMessage.text}</p>

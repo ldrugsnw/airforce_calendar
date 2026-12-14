@@ -17,6 +17,13 @@ export type AppRepository = {
 }
 
 function actionToServerRequest(action: AppAction, state: AppState) {
+  if (action.type === 'leaveUsage/registered') {
+    return {
+      requestId: action.requestId,
+      operation: 'leaveUsage/register',
+      payload: action.registration,
+    }
+  }
   const requestId = crypto.randomUUID()
   switch (action.type) {
     case 'leaveGrant/added':
@@ -146,26 +153,40 @@ export const serverAppRepository: AppRepository = {
   },
 }
 
+export function mutateLocalApp(action: AppAction, state: AppState): MutationResult {
+  const nextState = appReducer(state, action)
+  if (action.type === 'leaveUsage/registered' && nextState === state) {
+    return {
+      ok: false, code: 'INVALID_LEAVE_REGISTRATION',
+      message: '현재 일정과 잔여 일수를 확인한 뒤 다시 시도해주세요.',
+    }
+  }
+  try {
+    saveAppState(nextState)
+  } catch {
+    return { ok: false, code: 'UNKNOWN_ERROR', message: '기기에 저장하지 못했습니다. 잠시 후 다시 시도해주세요.' }
+  }
+  return {
+    ok: true,
+    snapshot: {
+      ...nextState,
+      account: {
+        userId: 'local',
+        status: 'active',
+        localMigrationCompletedAt: null,
+        localMigrationFingerprint: null,
+      },
+      syncedAt: new Date().toISOString(),
+    },
+  }
+}
+
 export const localAppRepository: AppRepository = {
   async loadSnapshot() {
     throw new Error('로컬 모드에는 서버 스냅샷이 없습니다.')
   },
   async mutate(action, state) {
-    const nextState = appReducer(state, action)
-    saveAppState(nextState)
-    return {
-      ok: true,
-      snapshot: {
-        ...nextState,
-        account: {
-          userId: 'local',
-          status: 'active',
-          localMigrationCompletedAt: null,
-          localMigrationFingerprint: null,
-        },
-        syncedAt: new Date().toISOString(),
-      },
-    }
+    return mutateLocalApp(action, state)
   },
   async migrateLocalData() {
     return { ok: false, code: 'UNKNOWN_ERROR', message: '로컬 모드에서는 이전할 수 없습니다.' }

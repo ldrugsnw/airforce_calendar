@@ -5,13 +5,13 @@ import type { AppSnapshot, MutationResult } from '../server/appSnapshot'
 import { saveAppState, ONBOARDING_STORAGE_KEY } from '../store/appStorage'
 
 const mocks = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), plan: vi.fn(), migrate: vi.fn(),
+  load: vi.fn(), save: vi.fn(), plan: vi.fn(), migrate: vi.fn(), mutate: vi.fn(),
   userId: '00000000-0000-4000-8000-000000000001',
 }))
 vi.mock('../server/supabaseClient', () => ({ isServerMode: true, supabase: null }))
 vi.mock('../server/appRepository', async (original) => ({
   ...await original<typeof import('../server/appRepository')>(),
-  serverAppRepository: { loadSnapshot: mocks.load, migrateLocalData: mocks.migrate },
+  serverAppRepository: { loadSnapshot: mocks.load, migrateLocalData: mocks.migrate, mutate: mocks.mutate },
   saveServerOnboarding: mocks.save,
   saveServerOnboardingPlan: mocks.plan,
 }))
@@ -63,6 +63,46 @@ beforeEach(() => {
   mocks.save.mockReset()
   mocks.plan.mockReset()
   mocks.migrate.mockReset()
+  mocks.mutate.mockReset()
+})
+
+it('서버 저장 실패 시 배정을 유지하고 같은 제출만 같은 요청 ID로 재시도한다', async () => {
+  mocks.load.mockResolvedValue(completed(1, 3))
+  let resolve!: (result: MutationResult) => void
+  mocks.mutate
+    .mockImplementationOnce(() => new Promise<MutationResult>((done) => { resolve = done }))
+    .mockResolvedValueOnce({ ok: false, code: 'NETWORK_ERROR', message: '연결 실패' })
+    .mockResolvedValueOnce({ ok: false, code: 'OUTING_OVERLAP', message: '외출과 겹칩니다.' })
+  render(<MemoryRouter initialEntries={['/calendar?start=2026-12-30']}><App /></MemoryRouter>)
+
+  fireEvent.click(await screen.findByRole('button', { name: '다음 달' }))
+  fireEvent.click(screen.getByRole('button', { name: '2027년 1월 1일' }))
+  fireEvent.click(screen.getByRole('button', { name: '계속' }))
+  fireEvent.change(screen.getByLabelText('사용할 보유 휴가'), { target: { value: ids.annual } })
+  fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: ids.performance } })
+  const save = screen.getByRole('button', { name: '휴가 일정 저장' })
+  fireEvent.click(save)
+  fireEvent.click(save)
+  expect(mocks.mutate).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('button', { name: '저장 중…' })).toBeDisabled()
+
+  await act(async () => resolve({ ok: false, code: 'NETWORK_ERROR', message: '연결 실패' }))
+  expect(screen.getByLabelText('1번째 배정 일수')).toHaveValue(1)
+  expect(screen.getByLabelText('2번째 배정 일수')).toHaveValue(2)
+  fireEvent.click(save)
+  await waitFor(() => expect(save).toBeEnabled())
+  expect(mocks.mutate.mock.calls[1][0]).toEqual(mocks.mutate.mock.calls[0][0])
+
+  fireEvent.click(screen.getByRole('button', { name: '2번째 배정 위로 이동' }))
+  fireEvent.click(save)
+  expect(await screen.findByRole('alert')).toHaveTextContent('외출과 겹칩니다.')
+  expect(screen.getByLabelText('1번째 배정 일수')).toHaveValue(2)
+  expect(screen.getByLabelText('2번째 배정 일수')).toHaveValue(1)
+  const retried = mocks.mutate.mock.calls[1][0]
+  const revised = mocks.mutate.mock.calls[2][0]
+  expect(revised.requestId).not.toBe(retried.requestId)
+  expect(revised.registration.allocations.map(({ leaveGrantId }: { leaveGrantId: string }) => leaveGrantId))
+    .toEqual([ids.performance, ids.annual])
 })
 
 describe('로그인 계정의 서버 온보딩', () => {
