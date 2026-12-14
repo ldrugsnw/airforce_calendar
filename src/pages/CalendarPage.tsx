@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { CalendarGrid } from '../components/CalendarGrid'
 import { CalendarLegend } from '../components/CalendarLegend'
 import { CalendarMonthHeader } from '../components/CalendarMonthHeader'
@@ -13,16 +13,18 @@ import {
   createCalendarLegend,
   createLeaveGrantOptions,
 } from '../components/calendarViewModel'
-import { PageHeader } from '../components/PageHeader'
 import {
   createMonthGrid,
+  formatCalendarDate,
   getCalendarMonth,
+  getInclusiveDayCount,
   getKstToday,
   isCalendarDate,
   moveCalendarMonth,
   orderCalendarRange,
   type CalendarDate,
 } from '../domain/calendarDate'
+import { getLeaveTypeLabel } from '../domain/leave'
 import {
   createContinuousLeaveSchedules,
   getContinuousLeaveScheduleForUsage,
@@ -32,10 +34,20 @@ import {
 import { validateOuting, type Outing } from '../domain/outing'
 import { useAppDispatch, useAppState } from '../store/appStateContext'
 
+const textButton = 'min-h-11 whitespace-nowrap rounded-xl px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50'
+const primaryButton = 'min-h-11 whitespace-nowrap rounded-xl bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700'
+
+function formatPeriod(start: CalendarDate, end: CalendarDate) {
+  const first = formatCalendarDate(start)
+  if (start === end) return first
+
+  const last = formatCalendarDate(end)
+  return `${first} ~ ${start.slice(0, 4) === end.slice(0, 4) ? last.split(' ').slice(1).join(' ') : last}`
+}
+
 export function CalendarPage() {
   const { leaveGrants, leaveUsages, outings } = useAppState()
   const dispatch = useAppDispatch()
-  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const today = useMemo(() => getKstToday(), [])
   const linkedStartDate = isCalendarDate(searchParams.get('start'))
@@ -47,6 +59,12 @@ export function CalendarPage() {
   const [visibleMonth, setVisibleMonth] = useState(() =>
     getCalendarMonth(linkedLeaveUsage?.startDate ?? linkedStartDate ?? today),
   )
+  const [activeDate, setActiveDate] = useState<CalendarDate | null>(
+    linkedLeaveUsage?.startDate ?? null,
+  )
+  const [showDetails, setShowDetails] = useState(Boolean(linkedLeaveUsage))
+  const [isLeaveFormOpen, setIsLeaveFormOpen] = useState(false)
+  const panelRef = useRef<HTMLElement>(null)
   const [startDate, setStartDate] = useState<CalendarDate | null>(linkedStartDate)
   const [endDate, setEndDate] = useState<CalendarDate | null>(null)
   const [selectedLeaveUsageId, setSelectedLeaveUsageId] = useState<string | null>(
@@ -54,11 +72,12 @@ export function CalendarPage() {
   )
   const [selectedOutingId, setSelectedOutingId] = useState<string | null>(null)
   const [editingOutingId, setEditingOutingId] = useState<string | null>(null)
-  const [isOutingFormOpen, setIsOutingFormOpen] = useState(false)
   const [outingReason, setOutingReason] = useState('')
   const [editingLeaveUsageId, setEditingLeaveUsageId] = useState<string | null>(null)
   const [selectedLeaveGrantId, setSelectedLeaveGrantId] = useState('')
-  const [interactionMode, setInteractionMode] = useState<'leave' | 'outing'>('leave')
+  const [interactionMode, setInteractionMode] = useState<'browse' | 'choose' | 'leave' | 'outing'>(
+    linkedStartDate || searchParams.get('register') === 'leave' ? 'leave' : 'browse',
+  )
   const [formMessage, setFormMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null)
   const monthGrid = useMemo(() => createMonthGrid(visibleMonth), [visibleMonth])
   const legend = createCalendarLegend(
@@ -100,80 +119,96 @@ export function CalendarPage() {
     (outing) => outing.id === editingOutingId && !outing.canceled,
   )
 
-  function selectDate(date: CalendarDate) {
-    if (editingLeaveUsageId || editingOutingId) return
+  const isEditing = Boolean(editingLeaveUsageId || editingOutingId)
+  const isRegistering = interactionMode !== 'browse'
+  const canChooseDate = !isEditing && !isLeaveFormOpen
+  const isOutingFormVisible = Boolean(startDate && (interactionMode === 'outing' || editingOuting))
 
-    const savedUsage = getUsageForDate(date)
+  function focusPanel() {
+    requestAnimationFrame(() => {
+      const panel = panelRef.current
+      panel?.focus({ preventScroll: true })
+      panel?.scrollIntoView?.({ block: 'nearest' })
+    })
+  }
+
+  function clearRegistration() {
+    setStartDate(null)
+    setEndDate(null)
+    setSelectedLeaveGrantId('')
+    setIsLeaveFormOpen(false)
+    setOutingReason('')
+    setFormMessage(null)
+  }
+
+  function toggleRegistration() {
+    clearRegistration()
+    setInteractionMode(isRegistering ? 'browse' : 'choose')
+
+    if (!isRegistering && (selectedLeaveUsage || selectedOuting)) {
+      setActiveDate(null)
+      setSelectedLeaveUsageId(null)
+      setSelectedOutingId(null)
+      setShowDetails(false)
+      setSearchParams({}, { replace: true })
+    }
+    if (isRegistering && (searchParams.has('start') || searchParams.has('register'))) {
+      setSearchParams({}, { replace: true })
+    }
+    if (!isRegistering) focusPanel()
+  }
+
+  function chooseRegistrationType(mode: 'leave' | 'outing') {
+    clearRegistration()
+    setInteractionMode(mode)
+    if (monthGrid.some((day) => day?.date === activeDate)) setStartDate(activeDate)
+    focusPanel()
+  }
+
+  function selectDate(date: CalendarDate) {
+    if (!canChooseDate) return
+
+    const savedUsage = leaveUsages.find(
+      (usage) => !usage.canceled && usage.startDate <= date && date <= usage.endDate,
+    )
     const savedOuting = outings.find(
       (outing) => !outing.canceled && outing.date === date,
     )
 
-    if (savedUsage) {
-      setInteractionMode('leave')
-      setSelectedLeaveUsageId(savedUsage.id)
-      setSearchParams({ usage: savedUsage.id }, { replace: true })
-      setEditingLeaveUsageId(null)
-      setSelectedOutingId(null)
-      setEditingOutingId(null)
-      setIsOutingFormOpen(false)
-      setOutingReason('')
-      setStartDate(null)
-      setEndDate(null)
-      setSelectedLeaveGrantId('')
+    if (interactionMode === 'browse') {
+      setActiveDate(date)
+      setSelectedLeaveUsageId(savedUsage?.id ?? null)
+      setSelectedOutingId(savedUsage ? null : savedOuting?.id ?? null)
+      setShowDetails(false)
+      setSearchParams(savedUsage ? { usage: savedUsage.id } : {}, { replace: true })
       setFormMessage(null)
       return
     }
 
-    if (savedOuting) {
-      setInteractionMode('outing')
-      setSelectedLeaveUsageId(null)
-      setSelectedOutingId(savedOuting.id)
-      setEditingOutingId(null)
-      setSearchParams({}, { replace: true })
-      setEditingLeaveUsageId(null)
-      setIsOutingFormOpen(false)
-      setOutingReason('')
-      setStartDate(null)
-      setEndDate(null)
-      setSelectedLeaveGrantId('')
-      setFormMessage(null)
+    if (savedUsage || savedOuting) {
+      setFormMessage({
+        type: 'error',
+        text: `${formatCalendarDate(date)}에는 이미 ${savedUsage ? '휴가가' : '외출이'} 등록되어 있습니다. 다른 날짜를 선택하세요.`,
+      })
       return
     }
 
-    setSelectedLeaveUsageId(null)
-    setSelectedOutingId(null)
-    setEditingOutingId(null)
-    setIsOutingFormOpen(false)
-    setOutingReason('')
-    setSearchParams({}, { replace: true })
-    setEditingLeaveUsageId(null)
-
-    if (interactionMode === 'outing') {
-      setStartDate(date)
-      setEndDate(null)
-      setIsOutingFormOpen(true)
-      setFormMessage(null)
+    setFormMessage(null)
+    if (interactionMode === 'choose') {
+      setActiveDate(date)
       return
     }
 
-    if (leaveGrants.length === 0) {
-      const returnTo = `/calendar?start=${date}`
-      navigate(`/leave/new?returnTo=${encodeURIComponent(returnTo)}`)
-      return
-    }
-
-    if (!startDate || endDate) {
+    if (interactionMode === 'outing' || !startDate || leaveGrants.length === 0) {
       setStartDate(date)
       setEndDate(null)
       setSelectedLeaveGrantId('')
-      setFormMessage(null)
       return
     }
 
     const range = orderCalendarRange(startDate, date)
     setStartDate(range.startDate)
     setEndDate(range.endDate)
-    setFormMessage(null)
   }
 
   async function saveOuting() {
@@ -210,17 +245,20 @@ export function CalendarPage() {
       setFormMessage({ type: 'error', text: result.message })
       return
     }
-    setSelectedOutingId(editingOuting?.id ?? null)
+    clearRegistration()
+    setInteractionMode('browse')
+    setSelectedOutingId(outing.id)
     setEditingOutingId(null)
-    setStartDate(null)
-    setIsOutingFormOpen(false)
-    setOutingReason('')
+    setActiveDate(outing.date)
+    setShowDetails(false)
+    setVisibleMonth(getCalendarMonth(outing.date))
     setFormMessage({
       type: 'success',
       text: editingOuting
         ? '외출 일정이 수정되었습니다.'
         : '외출 일정이 저장되었습니다.',
     })
+    focusPanel()
   }
 
   function editSelectedOuting() {
@@ -231,23 +269,23 @@ export function CalendarPage() {
     setStartDate(selectedOuting.date)
     setEndDate(null)
     setOutingReason(selectedOuting.reason)
-    setIsOutingFormOpen(true)
     setFormMessage(null)
+    focusPanel()
   }
 
   function stopEditingOuting() {
     setSelectedOutingId(editingOutingId)
     setEditingOutingId(null)
-    setStartDate(null)
-    setIsOutingFormOpen(false)
-    setOutingReason('')
-    setFormMessage(null)
+    clearRegistration()
+    setShowDetails(false)
+    focusPanel()
   }
 
   function closeOutingForm() {
-    setIsOutingFormOpen(false)
-    setOutingReason('')
-    setFormMessage(null)
+    setActiveDate(startDate)
+    clearRegistration()
+    setInteractionMode('browse')
+    focusPanel()
   }
 
   async function cancelSelectedOuting() {
@@ -264,13 +302,8 @@ export function CalendarPage() {
       return
     }
     setSelectedOutingId(null)
+    setShowDetails(false)
     setFormMessage({ type: 'success', text: '외출 일정이 취소되었습니다.' })
-  }
-
-  function getUsageForDate(date: CalendarDate) {
-    return leaveUsages.find(
-      (usage) => !usage.canceled && usage.startDate <= date && date <= usage.endDate,
-    )
   }
 
   async function saveLeaveUsage() {
@@ -323,18 +356,21 @@ export function CalendarPage() {
       setFormMessage({ type: 'error', text: result.message })
       return
     }
-    setSelectedLeaveUsageId(null)
-    setSearchParams({}, { replace: true })
+    clearRegistration()
+    setInteractionMode('browse')
+    setSelectedLeaveUsageId(leaveUsage.id)
+    setSearchParams({ usage: leaveUsage.id }, { replace: true })
     setEditingLeaveUsageId(null)
-    setStartDate(null)
-    setEndDate(null)
-    setSelectedLeaveGrantId('')
+    setActiveDate(leaveUsage.startDate)
+    setShowDetails(false)
+    setVisibleMonth(getCalendarMonth(leaveUsage.startDate))
     setFormMessage({
       type: 'success',
       text: editingLeaveUsage
         ? '휴가 사용 일정이 수정되었습니다.'
         : '휴가 사용 일정이 저장되었습니다.',
     })
+    focusPanel()
   }
 
   function editSelectedLeaveUsage() {
@@ -347,6 +383,7 @@ export function CalendarPage() {
     setSelectedLeaveUsageId(null)
     setSearchParams({}, { replace: true })
     setFormMessage(null)
+    focusPanel()
   }
 
   function stopEditingLeaveUsage() {
@@ -355,18 +392,15 @@ export function CalendarPage() {
       setSearchParams({ usage: editingLeaveUsageId }, { replace: true })
     }
     setEditingLeaveUsageId(null)
-    setStartDate(null)
-    setEndDate(null)
-    setSelectedLeaveGrantId('')
-    setFormMessage(null)
+    clearRegistration()
+    setShowDetails(false)
+    focusPanel()
   }
 
   function resetLeaveUsageSelection() {
-    setStartDate(null)
-    setEndDate(null)
-    setSelectedLeaveGrantId('')
-    setEditingLeaveUsageId(null)
-    setFormMessage(null)
+    clearRegistration()
+    setActiveDate(null)
+    setSearchParams({}, { replace: true })
   }
 
   async function cancelSelectedLeaveUsage() {
@@ -387,18 +421,15 @@ export function CalendarPage() {
       return
     }
     setSelectedLeaveUsageId(null)
+    setShowDetails(false)
     setSearchParams({}, { replace: true })
     setFormMessage({ type: 'success', text: '휴가 사용 일정이 취소되었습니다.' })
   }
 
-  function dismissSelectedSchedule() {
-    if (editingLeaveUsageId || editingOutingId || isOutingFormOpen) return
-    if (!selectedLeaveUsageId && !selectedOutingId) return
-
-    setSelectedLeaveUsageId(null)
-    setSelectedOutingId(null)
-    setSearchParams({}, { replace: true })
+  function toggleDetails() {
+    setShowDetails(!showDetails)
     setFormMessage(null)
+    focusPanel()
   }
 
   const calendarDays = createCalendarDayItems({
@@ -412,152 +443,195 @@ export function CalendarPage() {
     schedules: continuousSchedules,
   })
 
+  let panelTitle = '선택한 일정'
+  if (editingLeaveUsageId) panelTitle = '휴가 일정 수정'
+  else if (editingOutingId) panelTitle = '외출 일정 수정'
+  else if (interactionMode === 'choose') panelTitle = '등록할 일정 종류'
+  else if (interactionMode === 'outing') panelTitle = startDate ? '외출 등록' : '외출 날짜 선택'
+  else if (interactionMode === 'leave') {
+    if (leaveGrants.length === 0) panelTitle = '먼저 보유 휴가를 추가하세요'
+    else if (endDate) panelTitle = isLeaveFormOpen ? '③ 보유 휴가 선택' : '③ 선택 기간 확인'
+    else panelTitle = startDate ? '② 종료일 선택' : '① 시작일 선택'
+  } else if (selectedLeaveUsage) panelTitle = '등록된 휴가 일정'
+  else if (selectedOuting) panelTitle = '등록된 외출 일정'
+
+  const leaveReturnTo = startDate ? `/calendar?start=${startDate}` : '/calendar?register=leave'
+  const isReviewingSchedule = !isRegistering && !isEditing && Boolean(selectedLeaveUsage || selectedOuting)
+
   return (
-    <div onClick={dismissSelectedSchedule}>
-      <PageHeader
-        description="먼저 휴가와 외출 중 등록할 일정을 고른 뒤 날짜를 선택하세요."
-        title="달력"
-      />
-      <div
-        aria-label="등록할 일정 종류"
-        className="mt-6 grid grid-cols-2 rounded-2xl bg-slate-100 p-1"
-        role="group"
-      >
-        {([
-          ['leave', '휴가'],
-          ['outing', '외출'],
-        ] as const).map(([mode, label]) => (
+    <div>
+      <header className="flex min-h-11 items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-950">달력</h1>
+        {!isEditing && (
           <button
-            aria-pressed={interactionMode === mode}
-            className={`min-h-11 rounded-xl text-sm font-semibold transition ${
-              interactionMode === mode
-                ? 'bg-white text-brand-700 shadow-sm'
-                : 'text-slate-600'
-            }`}
-            key={mode}
-            onClick={() => {
-              setInteractionMode(mode)
-              resetLeaveUsageSelection()
-              setIsOutingFormOpen(false)
-              setOutingReason('')
-            }}
+            aria-controls="calendar-schedule"
+            aria-expanded={isRegistering}
+            className={isRegistering ? textButton : primaryButton}
+            onClick={toggleRegistration}
             type="button"
           >
-            {label}
+            {isRegistering ? '등록 닫기' : <>
+              <span aria-hidden="true" className="mr-1">+</span>일정 등록
+            </>}
           </button>
-        ))}
-      </div>
-      {!editingLeaveUsageId && !editingOutingId && (
-        <section
-          aria-live="polite"
-          className="mt-3 rounded-2xl border border-brand-100 bg-brand-50 px-4 py-3"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {interactionMode === 'leave' ? (
-            startDate && !endDate ? (
-              <>
-                <p className="font-bold text-brand-800">② 종료일 선택</p>
-                <p className="mt-1 text-sm leading-6 text-slate-700">
-                  시작일은 {startDate}입니다. 하루 휴가라면 같은 날을 다시 누르세요.
-                </p>
-                <button
-                  className="mt-2 min-h-10 rounded-xl border border-brand-200 bg-white px-3 text-sm font-semibold text-brand-700"
-                  onClick={resetLeaveUsageSelection}
-                  type="button"
-                >
-                  선택 취소
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="font-bold text-brand-800">① 시작일 선택</p>
-                <p className="mt-1 text-sm leading-6 text-slate-700">
-                  달력에서 휴가를 시작할 날짜를 누르세요.
-                </p>
-              </>
-            )
-          ) : (
-            <>
-              <p className="font-bold text-brand-800">외출 날짜 선택</p>
-              <p className="mt-1 text-sm leading-6 text-slate-700">
-                외출은 하루만 선택합니다. 달력에서 외출할 날짜를 누르세요.
-              </p>
-            </>
-          )}
-        </section>
-      )}
-      <section
-        className="mt-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm"
-        onClick={(event) => event.stopPropagation()}
-      >
+        )}
+      </header>
+
+      <section aria-label="월간 달력" className="mt-2 -mx-1 rounded-2xl border border-slate-200 bg-white px-2 py-2">
         <CalendarMonthHeader
           onMonthJump={setVisibleMonth}
-          onNextMonth={() =>
-            setVisibleMonth((month) => moveCalendarMonth(month, 1))
-          }
-          onPreviousMonth={() =>
-            setVisibleMonth((month) => moveCalendarMonth(month, -1))
-          }
+          onNextMonth={() => setVisibleMonth((month) => moveCalendarMonth(month, 1))}
+          onPreviousMonth={() => setVisibleMonth((month) => moveCalendarMonth(month, -1))}
           onToday={() => setVisibleMonth(getCalendarMonth(today))}
           visibleMonth={visibleMonth}
         />
-
         <CalendarGrid
+          activeDate={interactionMode === 'browse' || interactionMode === 'choose' ? activeDate : null}
           days={calendarDays}
-          disabled={Boolean(
-            editingLeaveUsageId || editingOutingId || isOutingFormOpen,
-          )}
+          disabled={!canChooseDate}
           onSelectDate={selectDate}
         />
-
-        <CalendarLegend hasOuting={legend.hasOuting} items={legend.items} />
       </section>
 
       <section
-        aria-live="polite"
-        className="mt-5 rounded-3xl bg-slate-50 p-5"
-        onClick={(event) => event.stopPropagation()}
+        aria-labelledby="calendar-schedule-title"
+        className="mt-3 scroll-mb-24 rounded-xl bg-slate-50 px-3 py-3"
+        id="calendar-schedule"
+        ref={panelRef}
+        tabIndex={-1}
       >
-        <p className="text-sm font-semibold text-brand-600">
-          {selectedLeaveUsage
-            ? '등록된 휴가 일정'
-            : selectedOuting
-              ? '등록된 외출 일정'
-              : editingOutingId
-                ? '외출 일정 수정'
-            : editingLeaveUsageId
-              ? '휴가 일정 수정'
-              : '선택한 휴가 기간'}
-        </p>
-        {selectedOuting && (
+        <div aria-live="polite">
+          <h2 className="text-sm font-semibold text-brand-700" id="calendar-schedule-title">{panelTitle}</h2>
+          {isReviewingSchedule && !showDetails && selectedLeaveUsage && selectedUsageGrant && (
+            <>
+              <p className="mt-1 font-semibold text-slate-900">
+                {getLeaveTypeLabel(selectedUsageGrant.type)} · {getInclusiveDayCount(selectedLeaveUsage.startDate, selectedLeaveUsage.endDate)}일
+              </p>
+              <p className="mt-1 text-sm text-slate-600">
+                {formatPeriod(selectedLeaveUsage.startDate, selectedLeaveUsage.endDate)}
+              </p>
+            </>
+          )}
+          {isReviewingSchedule && !showDetails && selectedOuting && (
+            <>
+              <p className="mt-1 line-clamp-2 break-words font-semibold text-slate-900">{selectedOuting.reason}</p>
+              <p className="mt-1 text-sm text-slate-600">{formatCalendarDate(selectedOuting.date)}</p>
+            </>
+          )}
+          {!isEditing && interactionMode === 'browse' && !isReviewingSchedule && (
+            <p className="mt-1 text-sm text-slate-600">
+              {activeDate ? `${formatCalendarDate(activeDate)}에는 등록된 일정이 없습니다.` : '날짜를 누르면 등록된 일정을 볼 수 있어요.'}
+            </p>
+          )}
+          {interactionMode === 'choose' && activeDate && (
+            <p className="mt-1 text-sm text-slate-600">{formatCalendarDate(activeDate)}</p>
+          )}
+          {interactionMode === 'leave' && leaveGrants.length === 0 && (
+            <p className="mt-1 text-sm text-slate-600">
+              {startDate ? `보유 휴가를 추가하면 ${formatCalendarDate(startDate)}부터 이어서 등록할 수 있어요.` : '보유 휴가를 추가하거나 달력에서 시작일을 먼저 고르세요.'}
+            </p>
+          )}
+          {interactionMode === 'leave' && leaveGrants.length > 0 && !endDate && (
+            <p className="mt-1 text-sm text-slate-600">
+              {startDate ? `시작일 ${formatCalendarDate(startDate)}. 하루 휴가라면 같은 날을 다시 누르세요.` : '달력에서 휴가를 시작할 날짜를 누르세요.'}
+            </p>
+          )}
+          {interactionMode === 'leave' && startDate && endDate && !isLeaveFormOpen && (
+            <p className="mt-1 text-sm text-slate-700">
+              {formatPeriod(startDate, endDate)} · 주말과 공휴일을 포함해 총 <strong>{getInclusiveDayCount(startDate, endDate)}일</strong>이에요.
+            </p>
+          )}
+          {interactionMode === 'outing' && !startDate && (
+            <p className="mt-1 text-sm text-slate-600">외출은 하루만 선택합니다.</p>
+          )}
+        </div>
+
+        {isReviewingSchedule && !showDetails && (
+          <div className="mt-1 flex flex-wrap gap-x-1">
+            <button className={textButton} onClick={toggleDetails} type="button">상세 보기</button>
+            <button
+              className={textButton}
+              onClick={selectedOuting ? editSelectedOuting : editSelectedLeaveUsage}
+              type="button"
+            >
+              {selectedOuting ? '외출 수정' : '일정 수정'}
+            </button>
+          </div>
+        )}
+        {isReviewingSchedule && showDetails && selectedOuting && (
           <OutingDetailCard
             onCancel={cancelSelectedOuting}
-            onClose={() => setSelectedOutingId(null)}
+            onClose={toggleDetails}
             onEdit={editSelectedOuting}
             outing={selectedOuting}
           />
         )}
-        {selectedLeaveUsage && selectedUsageGrant && (
+        {isReviewingSchedule && showDetails && selectedLeaveUsage && selectedUsageGrant && (
           <LeaveUsageDetailCard
             grant={selectedUsageGrant}
             leaveGrants={leaveGrants}
             onCancel={cancelSelectedLeaveUsage}
-            onClose={() => {
-              setSelectedLeaveUsageId(null)
-              setSearchParams({}, { replace: true })
-            }}
+            onClose={toggleDetails}
             onEdit={editSelectedLeaveUsage}
             schedule={selectedContinuousSchedule}
             today={today}
             usage={selectedLeaveUsage}
           />
         )}
-        {editingLeaveUsageId && editingLeaveUsage && (
+
+        {interactionMode === 'choose' && (
+          <div aria-label="등록할 일정 종류" className="mt-2 grid grid-cols-2 gap-2" role="group">
+            <button className={primaryButton} onClick={() => chooseRegistrationType('leave')} type="button">휴가</button>
+            <button className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700" onClick={() => chooseRegistrationType('outing')} type="button">외출</button>
+          </div>
+        )}
+        {interactionMode === 'leave' && leaveGrants.length === 0 && (
+          <Link
+            className={`${textButton} mt-1 inline-flex items-center`}
+            to={`/leave/new?returnTo=${encodeURIComponent(leaveReturnTo)}`}
+          >
+            보유 휴가 추가
+          </Link>
+        )}
+        {interactionMode === 'leave' && leaveGrants.length > 0 && startDate && !isLeaveFormOpen && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {endDate && (
+              <button
+                className={primaryButton}
+                onClick={() => {
+                  setIsLeaveFormOpen(true)
+                  setFormMessage(null)
+                  focusPanel()
+                }}
+                type="button"
+              >
+                계속
+              </button>
+            )}
+            <button className={textButton} onClick={resetLeaveUsageSelection} type="button">
+              {endDate ? '기간 다시 선택' : '선택 취소'}
+            </button>
+          </div>
+        )}
+        {interactionMode === 'leave' && isLeaveFormOpen && startDate && endDate && (
+          <LeaveUsageCreateForm
+            endDate={endDate}
+            errorMessage={formMessage?.type === 'error' ? formMessage.text : undefined}
+            grantId={selectedLeaveGrantId}
+            grantOptions={availableLeaveGrantOptions}
+            onGrantChange={(grantId) => {
+              setSelectedLeaveGrantId(grantId)
+              setFormMessage(null)
+            }}
+            onReset={resetLeaveUsageSelection}
+            onSave={saveLeaveUsage}
+            startDate={startDate}
+          />
+        )}
+        {editingLeaveUsage && (
           <LeaveUsageEditForm
             endDate={endDate}
-            errorMessage={
-              formMessage?.type === 'error' ? formMessage.text : undefined
-            }
+            errorMessage={formMessage?.type === 'error' ? formMessage.text : undefined}
             grantId={selectedLeaveGrantId}
             grantOptions={availableLeaveGrantOptions}
             onCancel={stopEditingLeaveUsage}
@@ -577,33 +651,14 @@ export function CalendarPage() {
             startDate={startDate}
           />
         )}
-        {!selectedLeaveUsage && !selectedOuting && !editingLeaveUsageId && !editingOutingId && !startDate && (
-          <p className="mt-2 text-sm leading-6 text-slate-500">
-            {interactionMode === 'leave'
-              ? '휴가 시작일을 선택하세요. 등록된 날짜를 누르면 일정 상세를 볼 수 있어요.'
-              : '외출할 하루를 선택하세요. 등록된 날짜를 누르면 일정 상세를 볼 수 있어요.'}
-          </p>
-        )}
-        {interactionMode === 'leave' && !editingLeaveUsageId && startDate && !endDate && (
-          <div className="mt-2">
-            <p className="font-semibold text-slate-900">{startDate}</p>
-          </div>
-        )}
-        {interactionMode === 'outing' && !editingLeaveUsageId && startDate && !endDate && (
+        {isOutingFormVisible && startDate && (
           <OutingFormPanel
             date={startDate}
-            errorMessage={
-              formMessage?.type === 'error' ? formMessage.text : undefined
-            }
-            isEditing={Boolean(editingOutingId)}
-            isFormOpen={isOutingFormOpen}
-            onCancel={editingOutingId ? stopEditingOuting : closeOutingForm}
+            errorMessage={formMessage?.type === 'error' ? formMessage.text : undefined}
+            isEditing={Boolean(editingOuting)}
+            onCancel={editingOuting ? stopEditingOuting : closeOutingForm}
             onDateChange={(date) => {
               setStartDate(date)
-              setFormMessage(null)
-            }}
-            onOpen={() => {
-              setIsOutingFormOpen(true)
               setFormMessage(null)
             }}
             onReasonChange={(reason) => {
@@ -614,29 +669,15 @@ export function CalendarPage() {
             reason={outingReason}
           />
         )}
-        {interactionMode === 'leave' && !editingLeaveUsageId && startDate && endDate && (
-          <LeaveUsageCreateForm
-            endDate={endDate}
-            errorMessage={
-              formMessage?.type === 'error' ? formMessage.text : undefined
-            }
-            grantId={selectedLeaveGrantId}
-            grantOptions={availableLeaveGrantOptions}
-            onGrantChange={(grantId) => {
-              setSelectedLeaveGrantId(grantId)
-              setFormMessage(null)
-            }}
-            onReset={resetLeaveUsageSelection}
-            onSave={saveLeaveUsage}
-            startDate={startDate}
-          />
+        {formMessage?.type === 'error' && canChooseDate && !isOutingFormVisible && (
+          <p className="mt-2 text-sm font-medium text-red-600" role="alert">{formMessage.text}</p>
         )}
-        {!startDate && formMessage?.type === 'success' && (
-          <p className="mt-2 text-sm font-semibold text-emerald-700" role="status">
-            {formMessage.text}
-          </p>
+        {formMessage?.type === 'success' && (
+          <p className="mt-2 text-sm font-semibold text-emerald-700" role="status">{formMessage.text}</p>
         )}
       </section>
+
+      <CalendarLegend hasOuting={legend.hasOuting} items={legend.items} />
     </div>
   )
 }

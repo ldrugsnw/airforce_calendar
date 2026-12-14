@@ -13,7 +13,7 @@ import type { Outing } from '../domain/outing'
 import type { CalendarDayItem } from './CalendarDayButton'
 import type { CalendarLegendItem } from './CalendarLegend'
 import type { LeaveGrantOption } from './LeaveGrantSelect'
-import { LEAVE_TYPE_STYLES } from './calendarStyles'
+import { CALENDAR_LEAVE_TYPE_STYLES, LEAVE_TYPE_BACKGROUND_STYLES } from './calendarStyles'
 
 type CalendarDayItemsInput = {
   monthGrid: Array<CalendarDay | null>
@@ -96,7 +96,7 @@ export function createCalendarDayItems({
       isSelected: selected,
       isToday: calendarDay.date === today,
       leaveClassName: leaveGrant
-        ? LEAVE_TYPE_STYLES[leaveGrant.type]
+        ? CALENDAR_LEAVE_TYPE_STYLES[leaveGrant.type]
         : undefined,
       usageLabel: leaveGrant ? getLeaveTypeLabel(leaveGrant.type) : '',
       weekdayIndex: index % 7,
@@ -134,7 +134,7 @@ export function createCalendarLegend(
     items: visibleGrants.map((grant) => ({
       id: grant.id,
       label: `${getLeaveTypeLabel(grant.type)} · ${grant.reason || '사유 없음'}`,
-      colorClassName: LEAVE_TYPE_STYLES[grant.type].split(' ')[0],
+      colorClassName: LEAVE_TYPE_BACKGROUND_STYLES[grant.type],
     })),
     hasOuting: outings.some(
       (outing) => !outing.canceled && isInVisibleMonth(outing.date),
