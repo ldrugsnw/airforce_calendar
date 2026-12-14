@@ -5,6 +5,7 @@ import { CalendarLegend } from '../components/CalendarLegend'
 import { CalendarMonthHeader } from '../components/CalendarMonthHeader'
 import { LeaveUsageDetailCard } from '../components/LeaveUsageDetailCard'
 import { LeaveUsageCreateForm } from '../components/LeaveUsageCreateForm'
+import { LeaveRegistrationActions } from '../components/LeaveRegistrationActions'
 import { LeaveUsageEditForm } from '../components/LeaveUsageEditForm'
 import { OutingDetailCard } from '../components/OutingDetailCard'
 import { OutingFormPanel } from '../components/OutingFormPanel'
@@ -663,24 +664,23 @@ export function CalendarPage() {
             </Link>
           )}
           {interactionMode === 'leave' && leaveGrants.length > 0 && startDate && !isLeaveFormOpen && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {endDate && (
-                <button
-                  className={primaryButton}
+            <div className="mt-2">
+              {endDate ? (
+                <LeaveRegistrationActions
                   disabled={Boolean(rangeError)}
-                  onClick={() => {
+                  label="휴가 선택하기"
+                  onAction={() => {
                     setIsLeaveFormOpen(true)
                     setFormMessage(null)
                     focusPanel()
                   }}
-                  type="button"
-                >
-                  계속
+                  onReset={resetLeaveUsageSelection}
+                />
+              ) : (
+                <button className={textButton} onClick={resetLeaveUsageSelection} type="button">
+                  선택 취소
                 </button>
               )}
-              <button className={textButton} onClick={resetLeaveUsageSelection} type="button">
-                {endDate ? '기간 다시 선택' : '선택 취소'}
-              </button>
             </div>
           )}
           {registration && registrationPlan && (

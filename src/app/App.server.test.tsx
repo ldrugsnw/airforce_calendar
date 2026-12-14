@@ -77,7 +77,7 @@ it('서버 저장 실패 시 배정을 유지하고 같은 제출만 같은 요�
 
   fireEvent.click(await screen.findByRole('button', { name: '다음 달' }))
   fireEvent.click(screen.getByRole('button', { name: '2027년 1월 1일' }))
-  fireEvent.click(screen.getByRole('button', { name: '계속' }))
+  fireEvent.click(screen.getByRole('button', { name: '휴가 선택하기' }))
   fireEvent.change(screen.getByLabelText('사용할 보유 휴가'), { target: { value: ids.annual } })
   fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: ids.performance } })
   const save = screen.getByRole('button', { name: '휴가 일정 저장' })

@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 export type LeaveGrantOption = {
   id: string
   label: string
@@ -7,6 +9,7 @@ export type LeaveGrantOption = {
 type LeaveGrantSelectProps = {
   id: string
   label?: string
+  labelAction?: ReactNode
   allowClear?: boolean
   compact?: boolean
   options: LeaveGrantOption[]
@@ -17,6 +20,7 @@ type LeaveGrantSelectProps = {
 export function LeaveGrantSelect({
   id,
   label = '사용할 보유 휴가',
+  labelAction,
   allowClear = true,
   compact = false,
   options,
@@ -25,7 +29,10 @@ export function LeaveGrantSelect({
 }: LeaveGrantSelectProps) {
   return (
     <div className="block min-w-0 text-sm font-semibold text-slate-800">
-      <label htmlFor={id}>{label}</label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id}>{label}</label>
+        {labelAction}
+      </div>
       <span className="relative mt-2 block min-w-0 w-full">
         <select
           className={`${compact ? 'h-11 rounded-xl px-3' : 'h-14 rounded-2xl px-4'} min-w-0 w-full max-w-full appearance-none border border-slate-300 bg-white pr-12 text-base leading-6 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100`}

@@ -56,7 +56,7 @@ describe('월간 달력', () => {
     fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
     fireEvent.click(screen.getByRole('button', { name: '2027년 1월 2일' }))
     expect(screen.queryByRole('button', { name: '일정 등록' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '계속' }))
+    fireEvent.click(screen.getByRole('button', { name: '휴가 선택하기' }))
     const save = screen.getByRole('button', { name: '휴가 일정 저장' })
     expect(screen.queryByRole('button', { name: '일정 등록' })).not.toBeInTheDocument()
     expect(save).toBeDisabled()
@@ -65,13 +65,39 @@ describe('월간 달력', () => {
     expect(save).toBeDisabled()
     fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: 'annual' } })
     const allocations = screen.getByRole('list', { name: '휴가 배정 순서' })
-    expect(within(allocations).getByText('2026-12-31 ~ 2027-01-02')).toBeInTheDocument()
+    const secondAllocation = within(allocations).getAllByRole('listitem')[1]
+    expect(within(secondAllocation).getByText('2026년 12월 31일')).toHaveAttribute('datetime', '2026-12-31')
+    expect(within(secondAllocation).getByText('2027년 1월 2일')).toHaveAttribute('datetime', '2027-01-02')
     fireEvent.click(screen.getByRole('button', { name: '2번째 배정 위로 이동' }))
-    expect(within(allocations).getByText('2026-12-30 ~ 2027-01-01')).toBeInTheDocument()
+    const firstAllocation = within(allocations).getAllByRole('listitem')[0]
+    expect(within(firstAllocation).getByText('2026년 12월 30일')).toBeInTheDocument()
+    expect(within(firstAllocation).getByText('2027년 1월 1일')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '2번째 배정 삭제' }))
     expect(save).toBeDisabled()
     fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: 'official' } })
     expect(screen.getByText('총 4일 · 미배정 0일')).toBeInTheDocument()
+    expect(save).toBeEnabled()
+
+    const days = screen.getByRole('spinbutton', { name: '2번째 배정 일수' })
+    const increase = screen.getByRole('button', { name: '2번째 배정 일수 1일 늘리기' })
+    const decrease = screen.getByRole('button', { name: '2번째 배정 일수 1일 줄이기' })
+    expect(days).toHaveAttribute('inputmode', 'numeric')
+    expect(decrease).toBeDisabled()
+    fireEvent.change(days, { target: { value: '0' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('배정 일수는 1일 이상')
+    expect(save).toBeDisabled()
+    fireEvent.click(increase)
+    expect(days).toHaveValue(1)
+    expect(save).toBeEnabled()
+    fireEvent.click(increase)
+    expect(days).toHaveValue(2)
+    expect(screen.getByRole('alert')).toHaveTextContent('전체 휴가 기간을 초과해 배정했습니다')
+    expect(save).toBeDisabled()
+    fireEvent.click(decrease)
+    fireEvent.change(days, { target: { value: '2' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('전체 휴가 기간을 초과해 배정했습니다')
+    expect(save).toBeDisabled()
+    fireEvent.click(decrease)
     expect(save).toBeEnabled()
 
     const write = vi.spyOn(Storage.prototype, 'setItem')
@@ -105,7 +131,7 @@ describe('월간 달력', () => {
     fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
     fireEvent.click(screen.getByRole('button', { name: '2027년 1월 1일' }))
     expect(screen.getByRole('alert')).toHaveTextContent('2026-12-31에 외출이 등록되어')
-    expect(screen.getByRole('button', { name: '계속' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '휴가 선택하기' })).toBeDisabled()
   })
 
   it('제목에서 연도와 월만 선택해 이동하고 선택 중인 휴가 시작일을 유지한다', () => {
@@ -181,7 +207,7 @@ describe('월간 달력', () => {
     expect(screen.getByText('③ 선택 기간 확인')).toBeInTheDocument()
     expect(date).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(screen.getByRole('button', { name: '계속' }))
+    fireEvent.click(screen.getByRole('button', { name: '휴가 선택하기' }))
     expect(screen.getByText('③ 보유 휴가 선택')).toBeInTheDocument()
     expect(screen.getByLabelText('사용할 보유 휴가')).toBeInTheDocument()
   })
@@ -363,7 +389,7 @@ describe('월간 달력', () => {
     expect(eighth).toHaveAttribute('aria-current', 'date')
     expect(eighth).toHaveClass('bg-blue-100')
     expect(eighth.querySelector('.underline')).toHaveTextContent('8')
-    fireEvent.click(screen.getByRole('button', { name: '계속' }))
+    fireEvent.click(screen.getByRole('button', { name: '휴가 선택하기' }))
     expect(screen.getByLabelText('사용할 보유 휴가')).toHaveClass(
       'h-14',
       'appearance-none',

@@ -7,6 +7,8 @@ import {
   type planLeaveRegistration,
 } from '../domain/leaveUsage'
 import { LeaveGrantSelect } from './LeaveGrantSelect'
+import { DayCountStepper } from './DayCountStepper'
+import { LeaveRegistrationActions } from './LeaveRegistrationActions'
 
 type LeaveUsageCreateFormProps = {
   registration: LeaveRegistration
@@ -88,18 +90,31 @@ export function LeaveUsageCreateForm({
 
       <fieldset className="mt-3 min-w-0 space-y-3" disabled={isSaving}>
         {allocations.length > 0 && (
-          <ol aria-label="휴가 배정 순서">
+          <ol aria-label="휴가 배정 순서" className="space-y-3">
             {allocations.map((allocation, index) => {
               const { id, leaveGrantId, days } = allocation
               const range = plan.segments[index].range
               const label = index === 0 ? '사용할 보유 휴가' : `${index + 1}번째 보유 휴가`
+              const daysLabel = `${index + 1}번째 배정 일수`
+              const daysInputId = `leave-days-${id}`
+              const updateDays = (nextDays: number) => changeAllocation(id, { days: nextDays })
               return (
-                <li className="border-b border-slate-200 py-2 first:pt-0 last:border-b-0 last:pb-0" key={id}>
+                <li className="min-w-0 rounded-xl border border-slate-200 bg-white px-3 pt-1 pb-3" key={id}>
                   <LeaveGrantSelect
                     allowClear={false}
                     compact
                     id={`leave-grant-${id}`}
                     label={label}
+                    labelAction={(
+                      <button
+                        aria-label={`${index + 1}번째 배정 삭제`}
+                        className={rowButton}
+                        onClick={() => onChange(allocations.filter((row) => row.id !== id))}
+                        type="button"
+                      >
+                        삭제
+                      </button>
+                    )}
                     onChange={(grantId) => {
                       if (grantId === leaveGrantId) return
                       changeAllocation(id, {
@@ -111,60 +126,63 @@ export function LeaveUsageCreateForm({
                     value={leaveGrantId}
                   />
                   {range && (
-                    <p className="mt-1 text-sm tabular-nums text-slate-700">
-                      {range.startDate}{range.endDate !== range.startDate && ` ~ ${range.endDate}`}
+                    <p className="mt-3 flex items-start gap-2 rounded-lg bg-slate-50 px-2 py-2 text-sm font-medium tabular-nums text-slate-700">
+                      <svg aria-hidden="true" className="mt-0.5 size-4 shrink-0 fill-none stroke-current" viewBox="0 0 24 24" strokeWidth="1.75">
+                        <rect x="3" y="5" width="18" height="16" rx="2" />
+                        <path d="M8 3v4m8-4v4M3 10h18" strokeLinecap="round" />
+                      </svg>
+                      <span className="flex min-w-0 flex-wrap gap-x-1">
+                        <time dateTime={range.startDate}>{formatCalendarDate(range.startDate)}</time>
+                        {range.endDate !== range.startDate && (
+                          <span>~ <time dateTime={range.endDate}>{formatCalendarDate(range.endDate)}</time></span>
+                        )}
+                      </span>
                     </p>
                   )}
-                  <div className="flex flex-wrap items-center justify-between gap-x-2">
-                    {plan.totalDays > 1 && (
-                      <label className="flex items-center gap-1 text-sm font-medium text-slate-700">
-                        배정
+                  {plan.totalDays > 1 && (
+                    <div className="mt-3">
+                      <label className="mb-2 block text-sm font-semibold text-slate-800" htmlFor={daysInputId}>배정 일수</label>
+                      <DayCountStepper
+                        decreaseDisabled={days <= 1}
+                        label={daysLabel}
+                        onStep={(delta) => updateDays(Math.max(1, Math.trunc(days) + delta))}
+                      >
                         <input
-                          aria-label={`${index + 1}번째 배정 일수`}
-                          className="h-11 w-17 rounded-lg border border-slate-300 bg-white px-2 text-base tabular-nums text-slate-900"
+                          aria-label={daysLabel}
+                          className="h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2 text-center text-base tabular-nums text-slate-900 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          id={daysInputId}
                           inputMode="numeric"
                           min={1}
-                          onChange={(event) => changeAllocation(id, { days: event.currentTarget.valueAsNumber || 0 })}
+                          onChange={(event) => updateDays(event.currentTarget.valueAsNumber || 0)}
                           step={1}
                           type="number"
                           value={days || ''}
                         />
-                        일
-                      </label>
-                    )}
-                    <div className="ml-auto flex flex-wrap justify-end">
-                      {allocations.length > 1 && (
-                        <>
-                          <button
-                            aria-label={`${index + 1}번째 배정 위로 이동`}
-                            className={rowButton}
-                            disabled={index === 0}
-                            onClick={() => moveAllocation(index, -1)}
-                            type="button"
-                          >
-                            위로
-                          </button>
-                          <button
-                            aria-label={`${index + 1}번째 배정 아래로 이동`}
-                            className={rowButton}
-                            disabled={index === allocations.length - 1}
-                            onClick={() => moveAllocation(index, 1)}
-                            type="button"
-                          >
-                            아래로
-                          </button>
-                        </>
-                      )}
+                      </DayCountStepper>
+                    </div>
+                  )}
+                  {allocations.length > 1 && (
+                    <div className="mt-1 flex flex-wrap justify-end gap-1">
                       <button
-                        aria-label={`${index + 1}번째 배정 삭제`}
+                        aria-label={`${index + 1}번째 배정 위로 이동`}
                         className={rowButton}
-                        onClick={() => onChange(allocations.filter((row) => row.id !== id))}
+                        disabled={index === 0}
+                        onClick={() => moveAllocation(index, -1)}
                         type="button"
                       >
-                        삭제
+                        위로
+                      </button>
+                      <button
+                        aria-label={`${index + 1}번째 배정 아래로 이동`}
+                        className={rowButton}
+                        disabled={index === allocations.length - 1}
+                        onClick={() => moveAllocation(index, 1)}
+                        type="button"
+                      >
+                        아래로
                       </button>
                     </div>
-                  </div>
+                  )}
                 </li>
               )
             })}
@@ -189,17 +207,12 @@ export function LeaveUsageCreateForm({
           </p>
         )}
         {message && <p className="text-sm font-medium text-red-600" role="alert">{message}</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            className="min-h-11 flex-1 rounded-xl bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
-            disabled={!plan.canSave || isSaving}
-            onClick={onSave}
-            type="button"
-          >
-            {isSaving ? '저장 중…' : '휴가 일정 저장'}
-          </button>
-          <button className={rowButton} onClick={onReset} type="button">기간 다시 선택</button>
-        </div>
+        <LeaveRegistrationActions
+          disabled={!plan.canSave || isSaving}
+          label={isSaving ? '저장 중…' : '휴가 일정 저장'}
+          onAction={onSave}
+          onReset={onReset}
+        />
       </fieldset>
     </div>
   )

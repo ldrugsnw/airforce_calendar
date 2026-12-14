@@ -14,6 +14,7 @@ import {
   type CalendarDate,
 } from '../domain/calendarDate'
 import { LEAVE_TYPE_STYLES } from './calendarStyles'
+import { DayCountStepper } from './DayCountStepper'
 
 export type LeaveGrantFormValues = {
   type: LeaveType
@@ -185,15 +186,7 @@ export function LeaveGrantForm({
       </fieldset>
 
       <Field label="획득 일수" required error={errors.days}>
-        <div className="grid grid-cols-[3.5rem_1fr_3.5rem] gap-2">
-          <button
-            aria-label="획득 일수 1일 줄이기"
-            className="rounded-xl border border-slate-300 bg-white text-xl font-bold text-slate-700"
-            onClick={() => changeDaysBy(-1)}
-            type="button"
-          >
-            −
-          </button>
+        <DayCountStepper label="획득 일수" onStep={changeDaysBy}>
           <div className="relative">
             <input
               aria-invalid={Boolean(errors.days)}
@@ -212,15 +205,7 @@ export function LeaveGrantForm({
               일
             </span>
           </div>
-          <button
-            aria-label="획득 일수 1일 늘리기"
-            className="rounded-xl border border-slate-300 bg-white text-xl font-bold text-slate-700"
-            onClick={() => changeDaysBy(1)}
-            type="button"
-          >
-            +
-          </button>
-        </div>
+        </DayCountStepper>
       </Field>
 
       <Field label="획득 날짜" hint="선택" error={errors.acquiredDate}>
