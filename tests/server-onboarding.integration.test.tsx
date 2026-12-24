@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { App } from '../src/app/App'
 import type { AppSnapshot } from '../src/server/appSnapshot'
 import { APP_STORAGE_KEY, saveAppState } from '../src/store/appStorage'
+import { verifyLocalSupabaseTarget } from './localSupabaseTarget'
 
 // Opt-in only. This file never accepts a remote API URL or a production credential.
 const connection = vi.hoisted(() => ({ client: null as SupabaseClient | null }))
@@ -16,6 +17,7 @@ const enabled = Boolean(process.env.AIRFORCE_LOCAL_SUPABASE_STATUS)
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 describe.skipIf(!enabled)('온보딩 UI → 실제 로컬 Supabase', () => {
+  let target: ReturnType<typeof verifyLocalSupabaseTarget>
   let admin: SupabaseClient
   let email: string
   let password: string
@@ -25,13 +27,10 @@ describe.skipIf(!enabled)('온보딩 UI → 실제 로컬 Supabase', () => {
     // Real Auth/HTTP work needs a longer wait than the default unit-test second.
     configure({ asyncUtilTimeout: 10_000 })
     const status = JSON.parse(readFileSync(process.env.AIRFORCE_LOCAL_SUPABASE_STATUS!, 'utf8'))
-    const url = new URL(status.API_URL)
-    if (!['127.0.0.1', 'localhost', '::1'].includes(url.hostname) || url.port !== '54321' || url.protocol !== 'http:') {
-      throw new Error('Local Supabase at port 54321 required')
-    }
+    target = verifyLocalSupabaseTarget(status, process.env.AIRFORCE_LOCAL_SUPABASE_PROJECT_ID)
     const options = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
-    admin = createClient(url.href, status.SERVICE_ROLE_KEY, { auth: { ...options.auth, storageKey: 'airforce-integration-admin' } })
-    connection.client = createClient(url.href, status.ANON_KEY, options)
+    admin = createClient(target.apiUrl.href, status.SERVICE_ROLE_KEY, { auth: { ...options.auth, storageKey: 'airforce-integration-admin' } })
+    connection.client = createClient(target.apiUrl.href, status.ANON_KEY, options)
     email = `onboarding-${crypto.randomUUID()}@example.com`
     password = crypto.randomUUID()
     const created = await admin.auth.admin.createUser({ email, password, email_confirm: true })
@@ -283,10 +282,19 @@ describe.skipIf(!enabled)('온보딩 UI → 실제 로컬 Supabase', () => {
     const temporaryId = created.data.user!.id
     const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
     try {
+      expect(temporaryId).toMatch(uuidPattern)
       // Local-only fixture: recreate two checks atomically as NOT VALID, matching
       // the pending production migration. Other local accounts/records stay intact.
-      execFileSync('docker', ['exec', '-i', 'supabase_db_airforce-calendar', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], { input: `
+      execFileSync('docker', ['--context', target.dockerContext, 'exec', '-i', target.databaseId,
+        'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], { input: `
         begin;
+        do $fixture$
+        begin
+          if not exists (select 1 from auth.users where id = '${temporaryId}') then
+            raise exception 'The fixture account was not created in this database';
+          end if;
+        end;
+        $fixture$;
         alter table public.leave_grants drop constraint leave_grants_days_range_check, drop constraint leave_grants_acquired_date_range_check;
         insert into public.leave_grants(id,user_id,type,days,acquired_date,reason,memo) values
           ('${ids[0]}','${temporaryId}','annual',500,'9999-01-01','original annual','preserve memo'),
