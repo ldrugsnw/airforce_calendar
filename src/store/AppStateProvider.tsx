@@ -8,6 +8,7 @@ import {
 } from '../server/appCache'
 import {
   localAppRepository,
+  mutateLocalApp,
   saveServerOnboarding,
   saveServerOnboardingPlan,
   type OnboardingPlan,
@@ -17,7 +18,7 @@ import {
 } from '../server/appRepository'
 import type { AccountSnapshot, AppSnapshot, MutationResult } from '../server/appSnapshot'
 import { isServerMode } from '../server/supabaseClient'
-import { appReducer, initialAppState, type AppAction, type AppState } from './appReducer'
+import { initialAppState, type AppAction, type AppState } from './appReducer'
 import {
   AppRuntimeContext,
   type AppRuntimeStatus,
@@ -27,7 +28,6 @@ import {
   clearLocalAppData,
   getLocalDataForMigration,
   loadAppState,
-  saveAppState,
 } from './appStorage'
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
@@ -99,37 +99,33 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   async function dispatch(action: AppAction): Promise<MutationResult> {
     if (!isServerMode) {
-      const nextState = appReducer(stateRef.current, action)
-      stateRef.current = nextState
-      setState(nextState)
-      saveAppState(nextState)
-      return {
-        ok: true,
-        snapshot: {
-          ...nextState,
-          account: {
-            userId: 'local',
-            status: 'active',
-            localMigrationCompletedAt: null,
-            localMigrationFingerprint: null,
-          },
-          syncedAt: new Date().toISOString(),
-        },
+      const result = mutateLocalApp(action, stateRef.current)
+      if (result.ok) {
+        const { leaveGrants, leaveUsages, outings } = result.snapshot
+        const nextState = { leaveGrants, leaveUsages, outings }
+        stateRef.current = nextState
+        setState(nextState)
       }
+      return result
     }
     if (status === 'offlineReadonly' || status === 'error') {
       return { ok: false, code: 'NETWORK_ERROR', message: '오프라인에서는 기록을 변경할 수 없습니다.' }
     }
+    const isLeaveRegistration = action.type === 'leaveUsage/registered'
+    if (isLeaveRegistration) setMessage(null)
     setIsSaving(true)
-    const result = await repository.mutate(action, stateRef.current)
-    setIsSaving(false)
-    if (result.ok) {
-      applySnapshot(result.snapshot)
-    } else {
-      setMessage(result.message)
-      if (result.code === 'REVISION_CONFLICT') await load()
+    try {
+      const result = await repository.mutate(action, stateRef.current)
+      if (result.ok) {
+        applySnapshot(result.snapshot)
+      } else {
+        if (!isLeaveRegistration) setMessage(result.message)
+        if (result.code === 'REVISION_CONFLICT') await load()
+      }
+      return result
+    } finally {
+      setIsSaving(false)
     }
-    return result
   }
 
   async function saveOnboarding(requestId: string, selection: OnboardingSelection, expectedRevisions: OnboardingSelection): Promise<MutationResult> {

@@ -101,6 +101,49 @@ a {
   color: #422006;
 }
 
+.app-shell:has(> main > .calendar-page) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100dvh;
+}
+
+.app-shell > main:has(> .calendar-page) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+
+.app-shell > main:has(> .calendar-page) > :not(.calendar-page) {
+  margin-inline: 1.25rem;
+}
+
+.app-shell:has(> main > .calendar-page) > .bottom-navigation {
+  position: relative;
+}
+
+.app-shell:has(> main > .calendar-page) > .bottom-navigation::after {
+  display: none;
+}
+
+.calendar-page {
+  --calendar-fab-height: 3rem;
+  --calendar-fab-bottom: 0.75rem;
+}
+
+.calendar-registration-fab {
+  position: absolute;
+  right: max(1.25rem, env(safe-area-inset-right, 0px));
+  bottom: var(--calendar-fab-bottom);
+  min-height: var(--calendar-fab-height);
+}
+
+.calendar-page:has(> .calendar-registration-fab) > .calendar-scroll-content {
+  padding-bottom: calc(var(--calendar-fab-height) + var(--calendar-fab-bottom) + 0.5rem);
+  scroll-padding-bottom: calc(var(--calendar-fab-height) + var(--calendar-fab-bottom));
+}
+
 :focus-visible {
   outline: 2px solid var(--color-brand-500);
   outline-offset: 2px;

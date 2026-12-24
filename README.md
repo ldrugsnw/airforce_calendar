@@ -106,6 +106,13 @@ npm run build
 npm run test:db
 ```
 
+실제 로컬 Supabase를 사용하는 서버 통합 테스트는 `AIRFORCE_LOCAL_SUPABASE_STATUS`에
+`supabase status -o json`의 출력 파일 경로를 지정해 실행합니다. 이 파일에는 로컬 관리자 키가 포함되므로
+저장소 밖에 보관합니다. 격리된 스택을 사용하는 경우 `AIRFORCE_LOCAL_SUPABASE_PROJECT_ID`에
+해당 스택의 `project_id`를 지정합니다. 생략하면 저장소의 `supabase/config.toml` 설정을 사용합니다.
+테스트는 계정을 만들기 전에 상태 파일의 로컬 API·DB 포트가 해당 Docker 프로젝트와
+일치하는지 확인합니다. 대상이 일치하지 않거나 확인할 수 없으면 테스트를 중단합니다.
+
 ## 배포
 
 Vercel에서 Framework Preset은 `Vite`, Build Command는 `npm run build`, Output Directory는 `dist`를 사용합니다. `VITE_SUPABASE_URL`과 `VITE_SUPABASE_PUBLISHABLE_KEY`를 배포 환경 변수로 설정해야 합니다.

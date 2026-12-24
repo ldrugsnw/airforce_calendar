@@ -13,7 +13,7 @@ export function CalendarLegend({ items, hasOuting }: CalendarLegendProps) {
   if (items.length === 0 && !hasOuting) return null
 
   return (
-    <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 px-1 py-1">
       {items.map((item) => (
         <span
           className="inline-flex max-w-full items-start gap-1.5 text-xs text-slate-600"

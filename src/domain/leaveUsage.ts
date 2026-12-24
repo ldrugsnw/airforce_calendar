@@ -20,6 +20,18 @@ export type LeaveUsage = {
   revision?: number
 }
 
+export type LeaveAllocation = {
+  id: string
+  leaveGrantId: string
+  days: number
+}
+
+export type LeaveRegistration = {
+  startDate: CalendarDate
+  endDate: CalendarDate
+  allocations: LeaveAllocation[]
+}
+
 export type LeaveUsageStatus = 'scheduled' | 'inProgress' | 'completed'
 
 export type LeaveGrantSummary = {
@@ -266,21 +278,28 @@ export function validateLeaveUsage(
     }
   }
 
-  const overlappingRanges = otherLeaveUsages
+  return validateLeaveRange(input, otherLeaveUsages, outings)
+}
+
+export function validateLeaveRange(
+  { startDate, endDate }: Pick<LeaveUsage, 'startDate' | 'endDate'>,
+  leaveUsages: LeaveUsage[],
+  outings: Outing[],
+): LeaveUsageValidation {
+  const overlappingRanges = leaveUsages
     .filter(
       (usage) =>
         !usage.canceled &&
         doDateRangesOverlap(
-          input.startDate,
-          input.endDate,
+          startDate,
+          endDate,
           usage.startDate,
           usage.endDate,
         ),
     )
     .map((usage) => ({
-      startDate:
-        usage.startDate < input.startDate ? input.startDate : usage.startDate,
-      endDate: usage.endDate > input.endDate ? input.endDate : usage.endDate,
+      startDate: usage.startDate < startDate ? startDate : usage.startDate,
+      endDate: usage.endDate > endDate ? endDate : usage.endDate,
     }))
     .sort((first, second) => first.startDate.localeCompare(second.startDate))
 
@@ -319,8 +338,8 @@ export function validateLeaveUsage(
     .filter(
       (outing) =>
         !outing.canceled &&
-        input.startDate <= outing.date &&
-        outing.date <= input.endDate,
+        startDate <= outing.date &&
+        outing.date <= endDate,
     )
     .map((outing) => outing.date)
     .sort()
@@ -334,4 +353,66 @@ export function validateLeaveUsage(
   }
 
   return { valid: true }
+}
+
+export function planLeaveRegistration(
+  { startDate, endDate, allocations }: LeaveRegistration,
+  leaveGrants: LeaveGrant[],
+  leaveUsages: LeaveUsage[],
+  outings: Outing[],
+) {
+  const validRange = isCalendarDate(startDate) && isCalendarDate(endDate) && startDate <= endDate
+  const totalDays = validRange ? getInclusiveDayCount(startDate, endDate) : 0
+  const availableByGrant = new Map(leaveGrants.map((grant) => [
+    grant.id,
+    getAvailableDays(grant, leaveUsages),
+  ]))
+  const assignedByGrant = new Map<string, number>()
+  let assignedDays = 0
+  let invalidDays = false
+  const segments = allocations.map(({ id, leaveGrantId, days }) => {
+    if (!Number.isSafeInteger(days) || days < 1) {
+      invalidDays = true
+      return { id, leaveGrantId, range: null }
+    }
+    const offset = assignedDays
+    assignedDays += days
+    assignedByGrant.set(leaveGrantId, (assignedByGrant.get(leaveGrantId) ?? 0) + days)
+    const range = !invalidDays && assignedDays <= totalDays ? {
+      startDate: addCalendarDays(startDate, offset),
+      endDate: addCalendarDays(startDate, assignedDays - 1),
+    } : null
+    return { id, leaveGrantId, range }
+  })
+
+  const unassignedDays = totalDays - assignedDays
+  const conflict = validRange ? validateLeaveRange({ startDate, endDate }, leaveUsages, outings) : null
+  let errorMessage: string | undefined
+  if (!validRange) errorMessage = '올바른 휴가 기간을 선택해주세요.'
+  else if (conflict && !conflict.valid) errorMessage = conflict.message
+  else if (invalidDays) errorMessage = '배정 일수는 1일 이상의 정수로 입력해주세요.'
+  else if (new Set(allocations.map(({ id }) => id)).size !== allocations.length) {
+    errorMessage = '중복된 휴가 배정이 있습니다.'
+  }
+  else if (unassignedDays < 0) errorMessage = '전체 휴가 기간을 초과해 배정했습니다.'
+  else {
+    for (const [grantId, days] of assignedByGrant) {
+      const available = availableByGrant.get(grantId)
+      if (available === undefined || days > available) {
+        errorMessage = available === undefined
+          ? '선택한 보유 휴가를 찾을 수 없습니다.'
+          : '보유 휴가의 잔여 일수를 초과했습니다.'
+        break
+      }
+    }
+  }
+  return {
+    totalDays,
+    unassignedDays,
+    availableByGrant,
+    assignedByGrant,
+    segments,
+    errorMessage,
+    canSave: !errorMessage && unassignedDays === 0 && allocations.length > 0,
+  }
 }

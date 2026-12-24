@@ -26,21 +26,21 @@ export function CalendarMonthHeader({
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-1">
         <button
           aria-label="이전 달"
-          className="flex size-12 items-center justify-center rounded-2xl text-xl text-slate-600 transition hover:bg-slate-100 active:bg-slate-200"
+          className="flex size-12 shrink-0 items-center justify-center rounded-xl text-xl text-slate-600 transition hover:bg-slate-100 active:bg-slate-200"
           disabled={visibleMonth.year === 2000 && visibleMonth.month === 1}
           onClick={onPreviousMonth}
           type="button"
         >
           ←
         </button>
-        <h2 className="text-lg font-bold text-slate-950">
+        <h2 className="flex-1 text-center text-base font-bold text-slate-950 sm:text-lg">
           <button
             aria-expanded={isMonthPickerOpen}
             aria-label={`${visibleMonth.year}년 ${visibleMonth.month}월, 연도와 월 선택`}
-            className="min-h-12 rounded-2xl px-4 transition hover:bg-slate-100 active:bg-slate-200"
+            className="min-h-12 whitespace-nowrap rounded-xl px-1 transition hover:bg-slate-100 active:bg-slate-200"
             onClick={toggleMonthPicker}
             type="button"
           >
@@ -50,17 +50,15 @@ export function CalendarMonthHeader({
         </h2>
         <button
           aria-label="다음 달"
-          className="flex size-12 items-center justify-center rounded-2xl text-xl text-slate-600 transition hover:bg-slate-100 active:bg-slate-200"
+          className="flex size-12 shrink-0 items-center justify-center rounded-xl text-xl text-slate-600 transition hover:bg-slate-100 active:bg-slate-200"
           disabled={visibleMonth.year === 2999 && visibleMonth.month === 12}
           onClick={onNextMonth}
           type="button"
         >
           →
         </button>
-      </div>
-      <div className="mt-1 flex justify-end">
         <button
-          className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700"
+          className="min-h-11 min-w-11 shrink-0 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-2 text-sm font-semibold text-slate-700"
           onClick={() => {
             onToday()
             setIsMonthPickerOpen(false)

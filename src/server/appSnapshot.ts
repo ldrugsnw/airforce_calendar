@@ -31,6 +31,8 @@ export type AppServerErrorCode =
   | 'INSUFFICIENT_DAYS'
   | 'ACTIVE_USAGE_EXISTS'
   | 'LEAVE_GRANT_NOT_FOUND'
+  | 'INVALID_LEAVE_REGISTRATION'
+  | 'REQUEST_ID_REUSED'
   | 'MIGRATION_ALREADY_COMPLETED'
   | 'MIGRATION_SERVER_NOT_EMPTY'
   | 'MIGRATION_INVALID_VERSION'
@@ -113,6 +115,8 @@ const ERROR_MESSAGES: Record<AppServerErrorCode, string> = {
   INSUFFICIENT_DAYS: '사용 가능한 휴가 일수를 초과했습니다.',
   ACTIVE_USAGE_EXISTS: '연결된 휴가 일정을 먼저 모두 취소해주세요.',
   LEAVE_GRANT_NOT_FOUND: '선택한 보유 휴가를 찾을 수 없습니다.',
+  INVALID_LEAVE_REGISTRATION: '휴가 기간과 배정 일수를 확인해주세요.',
+  REQUEST_ID_REUSED: '저장 요청이 기존 요청과 일치하지 않습니다. 다시 저장해주세요.',
   MIGRATION_ALREADY_COMPLETED: '이 계정은 이미 로컬 데이터 이전을 완료했습니다.',
   MIGRATION_SERVER_NOT_EMPTY: '서버에 데이터가 있어 자동으로 합칠 수 없습니다.',
   MIGRATION_INVALID_VERSION: '이전할 로컬 데이터 형식을 확인해주세요.',

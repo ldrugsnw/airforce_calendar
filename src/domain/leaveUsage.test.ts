@@ -9,6 +9,7 @@ import {
   getLeaveScheduleDday,
   getLeaveUsageStatus,
   getLeaveUsageStatusLabel,
+  planLeaveRegistration,
   validateLeaveUsage,
   type LeaveUsage,
 } from './leaveUsage'
@@ -34,6 +35,55 @@ describe('휴가 사용 기록 계산과 검증', () => {
     createdAt: '2026-08-01T00:00:00.000Z',
     updatedAt: '2026-08-01T00:00:00.000Z',
   }
+
+  it('순서대로 15일을 배정하고 12월에서 다음 해 1월로 날짜를 이어간다', () => {
+    const grants: LeaveGrant[] = [
+      { ...leaveGrant, id: 'official', type: 'official', days: 1 },
+      { ...leaveGrant, id: 'performance', type: 'performance', days: 4 },
+      { ...leaveGrant, id: 'consolation', type: 'consolation', days: 7 },
+      { ...leaveGrant, id: 'annual', days: 3 },
+    ]
+    const plan = planLeaveRegistration({
+      startDate: '2026-12-18', endDate: '2027-01-01',
+      allocations: grants.map(({ id, days }) => ({ id, leaveGrantId: id, days })),
+    }, grants, [], [])
+
+    expect(plan).toMatchObject({ totalDays: 15, unassignedDays: 0, canSave: true })
+    expect(plan.segments.map(({ range }) => range)).toEqual([
+      { startDate: '2026-12-18', endDate: '2026-12-18' },
+      { startDate: '2026-12-19', endDate: '2026-12-22' },
+      { startDate: '2026-12-23', endDate: '2026-12-29' },
+      { startDate: '2026-12-30', endDate: '2027-01-01' },
+    ])
+  })
+
+  it('윤일을 포함하고 동일 보유 휴가를 구간별로 나눠도 누적 잔여 초과를 거부한다', () => {
+    const grant = { ...leaveGrant, days: 2 }
+    const plan = planLeaveRegistration({
+      startDate: '2028-02-28', endDate: '2028-03-01',
+      allocations: [
+        { id: 'first', leaveGrantId: grant.id, days: 2 },
+        { id: 'second', leaveGrantId: grant.id, days: 1 },
+      ],
+    }, [grant], [], [])
+
+    expect(plan.segments[0].range?.endDate).toBe('2028-02-29')
+    expect(plan.assignedByGrant.get(grant.id)).toBe(3)
+    expect(plan).toMatchObject({ unassignedDays: 0, canSave: false, errorMessage: '보유 휴가의 잔여 일수를 초과했습니다.' })
+  })
+
+  it('기간 중간이 외출과 겹치면 아직 배정하지 않은 상태에서도 알려준다', () => {
+    const outing: Outing = {
+      id: 'outing', date: '2026-08-09', reason: '개인 용무', canceled: false,
+      canceledAt: null, createdAt: '', updatedAt: '',
+    }
+    const plan = planLeaveRegistration({
+      startDate: '2026-08-08', endDate: '2026-08-10', allocations: [],
+    }, [leaveGrant], [], [outing])
+
+    expect(plan).toMatchObject({ unassignedDays: 3, canSave: false })
+    expect(plan.errorMessage).toContain('2026-08-09에 외출')
+  })
 
   it('취소되지 않은 사용 기록을 보유 일수에서 뺀다', () => {
     expect(getAvailableDays(leaveGrant, [leaveUsage])).toBe(2)

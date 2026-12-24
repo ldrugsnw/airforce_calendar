@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { App } from '../app/App'
 import type { LeaveGrant } from '../domain/leave'
@@ -12,8 +12,127 @@ async function clickAndFlush(button: HTMLElement) {
   })
 }
 
+function startRegistration(type: '휴가' | '외출') {
+  fireEvent.click(screen.getByRole('button', { name: '일정 등록' }))
+  fireEvent.click(screen.getByRole('button', { name: type }))
+}
+
 describe('월간 달력', () => {
+  afterEach(() => vi.useRealTimers())
   beforeEach(() => saveAppState({ leaveGrants: [], leaveUsages: [], outings: [] }))
+
+  it('달력과 일정 패널 아래의 FAB로 등록을 열고 닫는다', () => {
+    render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
+
+    const panel = screen.getByRole('region', { name: '선택한 일정' })
+    const fab = screen.getByRole('button', { name: '일정 등록' })
+    expect(panel.compareDocumentPosition(fab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(fab).toHaveAttribute('aria-controls', panel.id)
+    expect(fab).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(fab)
+    expect(fab).not.toBeInTheDocument()
+    const close = within(panel).getByRole('button', { name: '등록 닫기' })
+    expect(close).toHaveAttribute('aria-expanded', 'true')
+    expect(within(panel).getByRole('group', { name: '등록할 일정 종류' })).toBeInTheDocument()
+
+    fireEvent.click(close)
+    expect(screen.getByRole('button', { name: '일정 등록' })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(panel).queryByRole('group', { name: '등록할 일정 종류' })).not.toBeInTheDocument()
+  })
+
+  it('FAB에서 시작해 연도를 넘겨 배정하고 재정렬·삭제한 뒤 전체 기간을 한 번에 저장한다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-14T00:00:00.000Z'))
+    const grants: LeaveGrant[] = [
+      { id: 'official', type: 'official', days: 1, acquiredDate: null, reason: '', memo: '', createdAt: '', updatedAt: '' },
+      { id: 'annual', type: 'annual', days: 4, acquiredDate: null, reason: '정기 연가', memo: '', createdAt: '', updatedAt: '' },
+    ]
+    saveAppState({ leaveGrants: grants, leaveUsages: [], outings: [] })
+    render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
+
+    startRegistration('휴가')
+    fireEvent.click(screen.getByRole('button', { name: '2026년 12월 30일' }))
+    fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
+    fireEvent.click(screen.getByRole('button', { name: '2027년 1월 2일' }))
+    expect(screen.queryByRole('button', { name: '일정 등록' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '휴가 선택하기' }))
+    const save = screen.getByRole('button', { name: '휴가 일정 저장' })
+    expect(screen.queryByRole('button', { name: '일정 등록' })).not.toBeInTheDocument()
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('사용할 보유 휴가'), { target: { value: 'official' } })
+    expect(screen.getByText('총 4일 · 미배정 3일')).toBeInTheDocument()
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: 'annual' } })
+    const allocations = screen.getByRole('list', { name: '휴가 배정 순서' })
+    const secondAllocation = within(allocations).getAllByRole('listitem')[1]
+    expect(within(secondAllocation).getByText('2026년 12월 31일')).toHaveAttribute('datetime', '2026-12-31')
+    expect(within(secondAllocation).getByText('2027년 1월 2일')).toHaveAttribute('datetime', '2027-01-02')
+    fireEvent.click(screen.getByRole('button', { name: '2번째 배정 위로 이동' }))
+    const firstAllocation = within(allocations).getAllByRole('listitem')[0]
+    expect(within(firstAllocation).getByText('2026년 12월 30일')).toBeInTheDocument()
+    expect(within(firstAllocation).getByText('2027년 1월 1일')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '2번째 배정 삭제' }))
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('휴가 배정 추가'), { target: { value: 'official' } })
+    expect(screen.getByText('총 4일 · 미배정 0일')).toBeInTheDocument()
+    expect(save).toBeEnabled()
+
+    const days = screen.getByRole('spinbutton', { name: '2번째 배정 일수' })
+    const increase = screen.getByRole('button', { name: '2번째 배정 일수 1일 늘리기' })
+    const decrease = screen.getByRole('button', { name: '2번째 배정 일수 1일 줄이기' })
+    expect(days).toHaveAttribute('inputmode', 'numeric')
+    expect(decrease).toBeDisabled()
+    fireEvent.change(days, { target: { value: '0' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('배정 일수는 1일 이상')
+    expect(save).toBeDisabled()
+    fireEvent.click(increase)
+    expect(days).toHaveValue(1)
+    expect(save).toBeEnabled()
+    fireEvent.click(increase)
+    expect(days).toHaveValue(2)
+    expect(screen.getByRole('alert')).toHaveTextContent('전체 휴가 기간을 초과해 배정했습니다')
+    expect(save).toBeDisabled()
+    fireEvent.click(decrease)
+    fireEvent.change(days, { target: { value: '2' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('전체 휴가 기간을 초과해 배정했습니다')
+    expect(save).toBeDisabled()
+    fireEvent.click(decrease)
+    expect(save).toBeEnabled()
+
+    const write = vi.spyOn(Storage.prototype, 'setItem')
+    try {
+      write.mockImplementationOnce(() => { throw new DOMException('full', 'QuotaExceededError') })
+      await clickAndFlush(save)
+      expect(screen.getByRole('alert')).toHaveTextContent('기기에 저장하지 못했습니다')
+      expect(screen.getByRole('list', { name: '휴가 배정 순서' })).toBeInTheDocument()
+      expect(screen.getByLabelText('1번째 배정 일수')).toHaveValue(3)
+      expect(JSON.parse(localStorage.getItem(APP_STORAGE_KEY)!).leaveUsages).toEqual([])
+
+      write.mockClear()
+      await clickAndFlush(save)
+      expect(write).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(localStorage.getItem(APP_STORAGE_KEY)!).leaveUsages).toMatchObject([
+        { leaveGrantId: 'annual', startDate: '2026-12-30', endDate: '2027-01-01' },
+        { leaveGrantId: 'official', startDate: '2027-01-02', endDate: '2027-01-02' },
+      ])
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('양 끝 날짜가 비어 있어도 내부의 기존 외출을 계속 단계 전에 알려준다', () => {
+    saveAppState({
+      leaveGrants: [{ id: 'annual', type: 'annual', days: 5, acquiredDate: null, reason: '', memo: '', createdAt: '', updatedAt: '' }],
+      leaveUsages: [],
+      outings: [{ id: 'outing', date: '2026-12-31', reason: '개인 용무', canceled: false, canceledAt: null, createdAt: '', updatedAt: '' }],
+    })
+    render(<MemoryRouter initialEntries={['/calendar?start=2026-12-30']}><App /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
+    fireEvent.click(screen.getByRole('button', { name: '2027년 1월 1일' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('2026-12-31에 외출이 등록되어')
+    expect(screen.getByRole('button', { name: '휴가 선택하기' })).toBeDisabled()
+  })
 
   it('제목에서 연도와 월만 선택해 이동하고 선택 중인 휴가 시작일을 유지한다', () => {
     vi.useFakeTimers()
@@ -29,46 +148,68 @@ describe('월간 달력', () => {
     render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
 
     expect(screen.queryByLabelText('날짜로 이동')).not.toBeInTheDocument()
+    startRegistration('휴가')
     fireEvent.click(screen.getByRole('button', { name: '2026년 8월 12일' }))
     fireEvent.click(screen.getByRole('button', { name: '2026년 8월, 연도와 월 선택' }))
     fireEvent.change(screen.getByLabelText('연도'), { target: { value: '2027' } })
     fireEvent.click(screen.getByRole('button', { name: '3월' }))
 
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('2027년 3월')
+    expect(screen.getByRole('heading', { level: 2, name: /\d{4}년 \d{1,2}월/ })).toHaveTextContent('2027년 3월')
     expect(screen.getByText('② 종료일 선택')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '오늘' }))
     expect(screen.getByRole('button', { name: '2026년 8월 12일' })).toHaveAttribute('aria-pressed', 'true')
     vi.useRealTimers()
   })
 
-  it('단계 안내를 모드 선택과 달력 사이의 같은 위치에서 바꾼다', () => {
+  it('조회가 기본이며 기존 일정과 충돌해도 달력 아래의 등록 초안을 유지한다', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-05T15:00:00.000Z'))
     const leaveGrant: LeaveGrant = {
-      id: 'leave-guide', type: 'annual', days: 2, acquiredDate: null,
+      id: 'leave-guide', type: 'annual', days: 3, acquiredDate: null,
       reason: '', memo: '', createdAt: '', updatedAt: '',
     }
-    saveAppState({ leaveGrants: [leaveGrant], leaveUsages: [], outings: [] })
+    saveAppState({
+      leaveGrants: [leaveGrant],
+      leaveUsages: [{
+        id: 'saved', leaveGrantId: leaveGrant.id, startDate: '2026-08-09', endDate: '2026-08-09',
+        canceled: false, canceledAt: null, createdAt: '', updatedAt: '',
+      }],
+      outings: [],
+    })
     render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
 
-    const modeButtons = screen.getByRole('group', { name: '등록할 일정 종류' })
-    const firstCalendarDate = screen.getAllByRole('button').find((button) =>
-      /^\d{4}년 \d{1,2}월 \d{1,2}일/.test(button.getAttribute('aria-label') ?? ''),
-    )
-    if (!firstCalendarDate) throw new Error('달력 날짜 버튼을 찾지 못했습니다.')
-    const firstStep = screen.getByText('① 시작일 선택')
-    expect(modeButtons.compareDocumentPosition(firstStep) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(firstStep.compareDocumentPosition(firstCalendarDate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const date = screen.getByRole('button', { name: '2026년 8월 8일' })
+    const scheduled = screen.getByRole('button', { name: '2026년 8월 9일, 연가' })
+    expect(screen.queryByRole('group', { name: '등록할 일정 종류' })).not.toBeInTheDocument()
+    fireEvent.click(scheduled)
+    expect(scheduled).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('등록된 휴가 일정')).toBeInTheDocument()
+    expect(screen.queryByText('획득 기록')).not.toBeInTheDocument()
 
-    const date = screen.getAllByRole('button').find((button) =>
-      /^\d{4}년 \d{1,2}월 8일$/.test(button.getAttribute('aria-label') ?? ''),
-    )
-    if (!date) throw new Error('테스트할 날짜 버튼을 찾지 못했습니다.')
     fireEvent.click(date)
-    expect(screen.getByText('② 종료일 선택')).toBeInTheDocument()
+    expect(screen.getByText(/8월 8일에는 등록된 일정이 없습니다/)).toBeInTheDocument()
+    startRegistration('휴가')
+    const endStep = screen.getByText('② 종료일 선택')
+    expect(date.compareDocumentPosition(endStep) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByText(/하루 휴가라면 같은 날을 다시 누르세요/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '외출' }))
-    expect(screen.getByText('외출 날짜 선택')).toBeInTheDocument()
-    expect(screen.getByText(/외출은 하루만 선택합니다/)).toBeInTheDocument()
+    fireEvent.click(scheduled)
+    expect(screen.getByRole('alert')).toHaveTextContent('이미 휴가가 등록되어 있습니다.')
+    expect(date).toHaveAttribute('aria-pressed', 'true')
+    expect(endStep).toBeInTheDocument()
+
+    fireEvent.click(date)
+    expect(screen.getByText('③ 선택 기간 확인')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('사용할 보유 휴가')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '2026년 8월 7일' }))
+    expect(screen.getByText('③ 선택 기간 확인')).toBeInTheDocument()
+    expect(date).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '휴가 선택하기' }))
+    expect(screen.getByText('③ 보유 휴가 선택')).toBeInTheDocument()
+    expect(screen.getByLabelText('사용할 보유 휴가')).toBeInTheDocument()
   })
 
   it('보유 휴가가 없으면 등록 후 선택한 날짜로 복귀한다', async () => {
@@ -76,7 +217,9 @@ describe('월간 달력', () => {
     vi.setSystemTime(new Date('2026-08-05T15:00:00.000Z'))
     render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
 
+    startRegistration('휴가')
     fireEvent.click(screen.getByRole('button', { name: '2026년 8월 12일' }))
+    fireEvent.click(screen.getByRole('link', { name: '보유 휴가 추가' }))
     expect(screen.getByRole('heading', { name: '보유 휴가 추가' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: '연가' }))
     fireEvent.click(screen.getByRole('button', { name: '획득 일수 1일 늘리기' }))
@@ -89,6 +232,9 @@ describe('월간 달력', () => {
   })
 
   it('월을 이동하고 두 날짜를 이른 순서로 선택해 포함 일수를 보여준다', () => {
+    vi.useFakeTimers()
+    // 다음 달의 8~10일은 같은 주에 속한다.
+    vi.setSystemTime(new Date('2026-08-15T00:00:00.000Z'))
     saveAppState({
       leaveGrants: [{
         id: 'grant', type: 'annual', days: 10, acquiredDate: null, reason: '', memo: '',
@@ -103,14 +249,11 @@ describe('월간 달력', () => {
       </MemoryRouter>,
     )
 
-    const calendarDescription = screen.getByText(/먼저 휴가와 외출/)
-    expect(calendarDescription).toHaveTextContent(
-      '먼저 휴가와 외출 중 등록할 일정을 고른 뒤 날짜를 선택하세요.',
-    )
+    startRegistration('휴가')
 
-    const currentMonth = screen.getByRole('heading', { level: 2 }).textContent
+    const currentMonth = screen.getByRole('heading', { level: 2, name: /\d{4}년 \d{1,2}월/ }).textContent
     fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
-    expect(screen.getByRole('heading', { level: 2 })).not.toHaveTextContent(currentMonth ?? '')
+    expect(screen.getByRole('heading', { level: 2, name: /\d{4}년 \d{1,2}월/ })).not.toHaveTextContent(currentMonth ?? '')
 
     const dateButtons = screen
       .getAllByRole('button')
@@ -137,13 +280,15 @@ describe('월간 달력', () => {
 
     render(<MemoryRouter initialEntries={['/calendar']}><App /></MemoryRouter>)
 
-    fireEvent.click(screen.getByRole('button', { name: '외출' }))
+    startRegistration('외출')
     const outingDate = screen.getByRole('button', { name: '2026년 8월 12일' })
     fireEvent.click(outingDate)
     fireEvent.change(screen.getByLabelText('외출 사유'), {
       target: { value: '개인 용무' },
     })
-    await clickAndFlush(screen.getByRole('button', { name: '외출 저장' }))
+    const saveOutingButton = screen.getByRole('button', { name: '외출 저장' })
+    expect(saveOutingButton).toHaveClass('bg-orange-700', 'text-white')
+    await clickAndFlush(saveOutingButton)
 
     expect(screen.getByRole('status')).toHaveTextContent(
       '외출 일정이 저장되었습니다.',
@@ -157,6 +302,13 @@ describe('월간 달력', () => {
     expect(screen.getByText('개인 용무')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '외출 수정' }))
+    expect(screen.queryByRole('button', { name: '일정 등록' })).not.toBeInTheDocument()
+    expect(outingDate).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '수정 취소' }))
+    expect(outingDate).toBeEnabled()
+    expect(screen.getByText('등록된 외출 일정')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '외출 수정' }))
     expect(screen.getByLabelText('외출 날짜')).toHaveValue('2026-08-12')
     expect(screen.getByLabelText('외출 사유')).toHaveValue('개인 용무')
     fireEvent.change(screen.getByLabelText('외출 날짜'), {
@@ -165,7 +317,9 @@ describe('월간 달력', () => {
     fireEvent.change(screen.getByLabelText('외출 사유'), {
       target: { value: '병원 진료' },
     })
-    await clickAndFlush(screen.getByRole('button', { name: '변경사항 저장' }))
+    const saveOutingChanges = screen.getByRole('button', { name: '변경사항 저장' })
+    expect(saveOutingChanges).toHaveClass('bg-orange-700', 'text-white')
+    await clickAndFlush(saveOutingChanges)
 
     expect(screen.getByRole('status')).toHaveTextContent(
       '외출 일정이 수정되었습니다.',
@@ -176,6 +330,8 @@ describe('월간 달력', () => {
       name: /2026년 8월 13일, 외출/,
     })
 
+    fireEvent.click(screen.getByRole('button', { name: '상세 보기' }))
+    expect(screen.getByRole('button', { name: '외출 수정' })).toHaveClass('bg-orange-700', 'text-white')
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     await clickAndFlush(screen.getByRole('button', { name: '외출 취소' }))
 
@@ -198,6 +354,9 @@ describe('월간 달력', () => {
   })
 
   it('선택한 기간과 보유 휴가를 저장하고 달력에 종류를 표시한다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-08-08T03:00:00.000Z'))
+
     const leaveGrant: LeaveGrant = {
       id: 'leave-grant-1',
       type: 'annual',
@@ -224,8 +383,13 @@ describe('월간 달력', () => {
 
     if (!eighth || !tenth) throw new Error('테스트할 날짜 버튼을 찾지 못했습니다.')
 
+    startRegistration('휴가')
     fireEvent.click(eighth)
     fireEvent.click(tenth)
+    expect(eighth).toHaveAttribute('aria-current', 'date')
+    expect(eighth).toHaveClass('bg-blue-100')
+    expect(eighth.querySelector('.underline')).toHaveTextContent('8')
+    fireEvent.click(screen.getByRole('button', { name: '휴가 선택하기' }))
     expect(screen.getByLabelText('사용할 보유 휴가')).toHaveClass(
       'h-14',
       'appearance-none',
@@ -237,21 +401,23 @@ describe('월간 달력', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('휴가 사용 일정이 저장되었습니다.')
     expect(eighth).toHaveAccessibleName(/연가/)
+    expect(eighth).toHaveAttribute('aria-current', 'date')
+    expect(eighth).toHaveClass('bg-blue-600')
+    expect(eighth.querySelector('.underline')).toHaveTextContent('8')
 
     fireEvent.click(eighth)
 
     expect(screen.getByText('등록된 휴가 일정')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '상세 보기' }))
     expect(screen.getByText('획득 기록')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '일정 수정' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '일정 취소' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '상세 닫기' })).toBeInTheDocument()
     expect(screen.queryByLabelText('사용할 보유 휴가')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('heading', { name: '달력', level: 1 }))
-    expect(screen.queryByText('등록된 휴가 일정')).not.toBeInTheDocument()
-    expect(screen.getByText(/휴가 시작일을 선택/)).toBeInTheDocument()
-
-    fireEvent.click(eighth)
+    fireEvent.click(screen.getByRole('button', { name: '상세 닫기' }))
+    expect(screen.getByText('등록된 휴가 일정')).toBeInTheDocument()
+    expect(screen.queryByText('획득 기록')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '일정 수정' }))
     expect(screen.getByLabelText('사용할 보유 휴가')).toHaveValue(leaveGrant.id)
@@ -299,6 +465,7 @@ describe('월간 달력', () => {
     expect(screen.getByRole('status')).toHaveTextContent('휴가 사용 일정이 수정되었습니다.')
 
     fireEvent.click(eighth)
+    fireEvent.click(screen.getByRole('button', { name: '상세 보기' }))
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     await clickAndFlush(screen.getByRole('button', { name: '일정 취소' }))
 
@@ -350,6 +517,7 @@ describe('월간 달력', () => {
     expect(consolationStart).toHaveClass('bg-amber-300', 'rounded-l-none')
 
     fireEvent.click(annualEnd)
+    fireEvent.click(screen.getByRole('button', { name: '상세 보기' }))
     expect(screen.getByText('연결된 전체 일정')).toBeInTheDocument()
     expect(screen.getByText('총 5일 · 연가 3일 + 위로휴가 2일')).toBeInTheDocument()
     expect(screen.getByText(/\(선택한 기록\)/)).toBeInTheDocument()
@@ -358,6 +526,7 @@ describe('월간 달력', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     await clickAndFlush(screen.getByRole('button', { name: '일정 취소' }))
     fireEvent.click(consolationStart)
+    fireEvent.click(screen.getByRole('button', { name: '상세 보기' }))
 
     expect(screen.getByText('총 2일 · 위로휴가 2일')).toBeInTheDocument()
     expect(screen.queryByText('총 5일 · 연가 3일 + 위로휴가 2일')).not.toBeInTheDocument()
@@ -426,12 +595,13 @@ describe('월간 달력', () => {
     const annualLegendText = screen.getByText('연가 · 정기 연가')
     expect(annualLegendText).toHaveClass('min-w-0', 'break-words')
     expect(annualLegendText.previousElementSibling).toHaveClass('shrink-0')
+    expect(screen.getByText('위로휴가 · 근무 위로').previousElementSibling).toHaveClass('bg-amber-300')
     expect(screen.getByText('기타 · 기타 사유')).toBeInTheDocument()
     expect(screen.queryByText('성과제 · 성과 보상')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '다음 달' }))
 
-    expect(screen.getByRole('button', { name: /2026년 9월 1일, 성과제/ })).toHaveClass('bg-green-600')
+    expect(screen.getByRole('button', { name: /2026년 9월 1일, 성과제/ })).toHaveClass('bg-green-600', 'text-black')
     expect(screen.getByText('성과제 · 성과 보상')).toBeInTheDocument()
     expect(screen.getByText('기타 · 기타 사유')).toBeInTheDocument()
     expect(screen.queryByText('연가 · 정기 연가')).not.toBeInTheDocument()

@@ -26,7 +26,7 @@ export function OutingDetailCard({
       </p>
       <div className="mt-4 grid grid-cols-2 gap-2">
         <button
-          className="min-h-11 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white"
+          className="min-h-11 rounded-xl bg-orange-700 px-4 text-sm font-semibold text-white"
           onClick={onEdit}
           type="button"
         >
