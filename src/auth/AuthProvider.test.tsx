@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -26,7 +26,7 @@ import { useAuth } from './authContext'
 import { AuthProvider } from './AuthProvider'
 
 function AuthConsumer() {
-  const { signInWithGoogle, status } = useAuth()
+  const { signInWithGoogle, status, user } = useAuth()
   const [message, setMessage] = useState('')
   return (
     <>
@@ -37,6 +37,7 @@ function AuthConsumer() {
         {status}
       </button>
       <p>{message}</p>
+      {user && <p>{user.id}</p>}
     </>
   )
 }
@@ -49,6 +50,21 @@ describe('AuthProvider Google 로그인', () => {
       data: { subscription: { unsubscribe: authMocks.unsubscribe } },
     })
     authMocks.signInWithOAuth.mockResolvedValue({ data: { url: 'https://accounts.google.com' }, error: null })
+  })
+
+  it('저장된 세션을 복원하고 인증 이벤트가 전달한 계정으로 전환한다', async () => {
+    authMocks.getSession.mockResolvedValue({ data: { session: { user: { id: 'saved-account' } } } })
+    render(<AuthProvider><AuthConsumer /></AuthProvider>)
+
+    expect(screen.getByRole('button', { name: 'initializing' })).toBeInTheDocument()
+    expect(await screen.findByText('saved-account')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'authenticated' })).toBeInTheDocument()
+    expect(authMocks.signInWithOAuth).not.toHaveBeenCalled()
+
+    const onAuthStateChange = authMocks.onAuthStateChange.mock.lastCall![0]
+    act(() => onAuthStateChange('SIGNED_IN', { user: { id: 'other-account' } }))
+    expect(screen.getByText('other-account')).toBeInTheDocument()
+    expect(screen.queryByText('saved-account')).not.toBeInTheDocument()
   })
 
   it('Google provider와 현재 origin을 사용해 OAuth를 시작한다', async () => {

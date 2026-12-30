@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
+import { ServiceIntroductionHero } from '../components/ServiceIntroductionHero'
 import {
   MAX_LEAVE_GRANT_DAYS,
   MIN_LEAVE_GRANT_DAYS,
@@ -58,11 +59,11 @@ export function AirForceOnboardingPage({
   const { leaveGrants } = state
   const localRecords = isServerMode && runtime.hasLocalMigration ? getLocalDataForMigration() : null
   const serverHasRecords = leaveGrants.length > 0 || state.leaveUsages.length > 0 || state.outings.length > 0
-  const hasExistingRecords = serverHasRecords || Boolean(localRecords)
-  const [showExistingChoice, setShowExistingChoice] = useState(false)
-  const reviewInitialized = useRef(false)
+  const [showExistingChoice, setShowExistingChoice] = useState(
+    isServerMode && (serverHasRecords || Boolean(localRecords)),
+  )
   const [confirmation, setConfirmation] = useState<OnboardingPlan | null>(null)
-  const [branchSelected, setBranchSelected] = useState(initialState?.branch === 'air_force')
+  const [localSetupStarted, setLocalSetupStarted] = useState(initialState?.branch === 'air_force')
   const [items, setItems] = useState(() => initialItems.map((item) => {
     const grant = leaveGrants.find((grant) => grant.id === `air-force-onboarding-${item.type}`)
     return grant ? { ...item, included: true, days: String(grant.days) } : item
@@ -74,20 +75,13 @@ export function AirForceOnboardingPage({
   const submitting = useRef(false)
   const selectedItems = items.filter((item) => item.included)
   const hasValidSelection = (selectedItems.length > 0 || otherGrants.length > 0) && selectedItems.every((item) => !getDaysError(item))
-  const isIntroduction = !savedItems && !branchSelected && !showExistingChoice && !confirmation
-
-  function startAirForce() {
-    if (isServerMode) {
-      if (hasExistingRecords && !reviewInitialized.current) setShowExistingChoice(true)
-      else setBranchSelected(true)
-      return
-    }
+  function startLocalSetup() {
     const saved = saveOnboardingState({
       version: 1,
       branch: 'air_force',
       leaveSetupCompletedAt: loadOnboardingState()?.leaveSetupCompletedAt ?? null,
     })
-    if (saved) setBranchSelected(true)
+    if (saved) setLocalSetupStarted(true)
     else setError('설정을 저장하지 못했습니다. 다시 시도해주세요.')
   }
 
@@ -115,7 +109,6 @@ export function AirForceOnboardingPage({
 
   function returnToLeaveReview() {
     setSavedItems(null)
-    setBranchSelected(true)
     setError(null)
   }
 
@@ -132,9 +125,7 @@ export function AirForceOnboardingPage({
         grants = result.snapshot.leaveGrants
       }
       setItems(createReviewItems(grants, !continueRecords))
-      reviewInitialized.current = true
       setShowExistingChoice(false)
-      setBranchSelected(true)
     } catch { setError('기존 기록을 불러오지 못했습니다. 다시 시도해주세요.') }
     finally { submitting.current = false; setIsSaving(false) }
   }
@@ -257,9 +248,31 @@ export function AirForceOnboardingPage({
     }
   }
 
+  if (!isServerMode && !localSetupStarted) {
+    return (
+      <ServiceIntroductionHero variant="local">
+        <p className="flex items-center justify-center gap-2 text-center text-sm leading-6 text-slate-300">
+          <span className="size-1.5 shrink-0 rounded-full bg-blue-400" aria-hidden="true" />
+          현재는 공군 휴가 관리를 지원하고 있어요.
+        </p>
+        <button
+          className="mt-5 min-h-14 w-full rounded-2xl bg-brand-600 px-5 text-base font-semibold text-white shadow-lg shadow-blue-950/30 transition-colors hover:bg-brand-700"
+          onClick={startLocalSetup}
+          type="button"
+        >
+          내 휴가 설정하기
+        </button>
+        <p className="mt-3 text-center text-xs leading-5 text-slate-400">
+          약 1분 소요 · 언제든 수정할 수 있어요
+        </p>
+        {error && <p className="mt-3 text-sm text-red-300" role="alert">{error}</p>}
+      </ServiceIntroductionHero>
+    )
+  }
+
   return (
-    <main className={`min-h-dvh bg-slate-50 ${isIntroduction ? '' : 'px-5 pb-8 pt-8 sm:py-10'}`}>
-      <div className={isIntroduction ? 'min-h-dvh w-full' : 'mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-2xl flex-col'}>
+    <main className="min-h-dvh bg-slate-50 px-5 pb-8 pt-8 sm:py-10">
+      <div className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-2xl flex-col">
         {savedItems ? (
           <section className="m-auto w-full rounded-2xl bg-white p-6 shadow-sm sm:p-8">
             <div className="flex items-center gap-2">
@@ -330,99 +343,30 @@ export function AirForceOnboardingPage({
             {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
             <button type="button" disabled={isSaving} className="mt-5 min-h-12 w-full rounded-xl bg-brand-600 text-white" onClick={() => void chooseExisting(true)}>기존 기록 이어 쓰기</button>
             <button type="button" disabled={isSaving} className="mt-3 min-h-12 w-full rounded-xl border border-slate-300" onClick={() => void chooseExisting(false)}>새로 설정하기</button>
-            <button type="button" disabled={isSaving} className="mt-3 min-h-12 w-full" onClick={() => setShowExistingChoice(false)}>소개로 돌아가기</button>
-          </section>
-        ) : !branchSelected ? (
-          <section className="relative isolate min-h-dvh overflow-x-clip bg-slate-950 px-5 pb-6 pt-[calc(1.5rem_+_env(safe-area-inset-top,0px))] text-white sm:px-8 sm:pb-10 sm:pt-[calc(2.5rem_+_env(safe-area-inset-top,0px))]">
-            <div className="pointer-events-none absolute -left-24 top-1/4 size-72 rounded-full bg-brand-600/20 blur-3xl" />
-            <div className="pointer-events-none absolute -right-32 -top-24 size-80 rounded-full bg-blue-400/15 blur-3xl" />
-
-            <div className="onboarding-hero-layout relative mx-auto min-h-[calc(100dvh-3rem)] w-full max-w-6xl sm:min-h-[calc(100dvh-5rem)]">
-              <div className="onboarding-hero-copy self-start lg:self-center">
-                <p className="inline-flex items-center gap-2 text-sm font-medium text-blue-200">
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-blue-400" />
-                  1/3 · 시작
-                </p>
-                <h1 className="mt-5 max-w-xl text-balance text-[2rem] font-bold leading-[1.22] tracking-tight text-white sm:text-5xl sm:leading-[1.15]">
-                  공군 휴가, 받는 날부터 쓰는 날까지
-                </h1>
-                <p className="mt-4 max-w-lg text-base leading-7 text-slate-300 sm:mt-5 sm:text-lg sm:leading-8">
-                  보유 휴가를 기록하고 전역 전까지 사용할 날짜를 한눈에 계획해보세요.
-                </p>
-              </div>
-
-              <div aria-hidden="true" className="onboarding-hero-visual relative mx-auto h-64 w-full max-w-sm sm:h-72 lg:h-[25rem] lg:max-w-lg">
-                <div className="absolute inset-x-5 bottom-3 top-5 rotate-[-4deg] rounded-[2rem] border border-white/10 bg-white/[0.07] p-4 shadow-2xl shadow-blue-950/40 backdrop-blur-sm sm:inset-x-8 sm:p-5 lg:inset-x-10 lg:bottom-10 lg:top-10">
-                  <div className="flex items-center gap-2 border-b border-white/10 pb-3">
-                    <span className="size-2 rounded-full bg-red-400/80" />
-                    <span className="size-2 rounded-full bg-amber-300/80" />
-                    <span className="size-2 rounded-full bg-green-400/80" />
-                    <span className="ml-auto h-2 w-16 rounded-full bg-white/10" />
-                  </div>
-                  <div className="mt-4 grid grid-cols-7 gap-2 sm:gap-2.5">
-                    {Array.from({ length: 28 }, (_, index) => (
-                      <span
-                        className={`aspect-square rounded-md ${[8, 15, 18, 23].includes(index) ? 'bg-blue-400/25 ring-1 ring-inset ring-blue-300/20' : 'bg-white/[0.06]'}`}
-                        key={index}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div className="onboarding-float absolute right-0 top-1 flex min-w-28 items-center gap-2.5 rounded-2xl bg-blue-500 px-4 py-3 font-bold text-white shadow-xl shadow-blue-950/40 sm:right-2 sm:top-3">
-                  <span className="size-3 rounded bg-white/35" />
-                  연가
-                </div>
-                <div className="onboarding-float onboarding-float-delay-1 absolute left-0 top-[43%] flex min-w-28 items-center gap-2.5 rounded-2xl bg-green-500 px-4 py-3 font-bold text-white shadow-xl shadow-green-950/30 sm:left-1">
-                  <span className="size-3 rounded bg-white/35" />
-                  성과제
-                </div>
-                <div className="onboarding-float onboarding-float-delay-2 absolute bottom-1 right-4 flex min-w-32 items-center gap-2.5 rounded-2xl bg-red-500 px-4 py-3 font-bold text-white shadow-xl shadow-red-950/30 sm:bottom-3 sm:right-7 lg:bottom-8">
-                  <span className="size-3 rounded bg-white/35" />
-                  포상 휴가
-                </div>
-              </div>
-
-              <div className="onboarding-hero-actions w-full justify-self-center self-start sm:max-w-sm lg:self-center">
-                <p className="flex items-center justify-center gap-2 text-center text-sm leading-6 text-slate-300">
-                  <span className="size-1.5 shrink-0 rounded-full bg-blue-400" aria-hidden="true" />
-                  현재는 공군 휴가 관리를 지원하고 있어요.
-                </p>
-                <button
-                  className="mt-5 min-h-14 w-full rounded-2xl bg-brand-600 px-5 text-base font-semibold text-white shadow-lg shadow-blue-950/30 transition-colors hover:bg-brand-700"
-                  onClick={startAirForce}
-                  type="button"
-                >
-                  내 휴가 설정하기
-                </button>
-                <p className="mt-3 text-center text-xs leading-5 text-slate-400">
-                  약 1분 소요 · 언제든 수정할 수 있어요
-                </p>
-                {error && <p className="mt-3 text-sm text-red-300" role="alert">{error}</p>}
-              </div>
-            </div>
           </section>
         ) : (
           <>
             <header className="pb-6">
               <div className="flex items-center gap-2">
-                <button
-                  aria-label="이전 단계로 돌아가기"
-                  className="inline-flex size-12 shrink-0 items-center justify-center rounded-2xl text-slate-600 transition-[background-color,color,transform] duration-150 ease-out hover:bg-slate-100 hover:text-slate-950 active:scale-95 active:bg-slate-200 motion-reduce:transform-none motion-reduce:transition-none"
-                  disabled={isSaving}
-                  onClick={() => {
-                    setBranchSelected(false)
-                    setError(null)
-                  }}
-                  type="button"
-                >
-                  <svg aria-hidden="true" className="size-6 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="m15 18-6-6 6-6" />
-                  </svg>
-                </button>
+                {!isServerMode && (
+                  <button
+                    aria-label="이전 단계로 돌아가기"
+                    className="inline-flex size-12 shrink-0 items-center justify-center rounded-2xl text-slate-600 transition-[background-color,color,transform] duration-150 ease-out hover:bg-slate-100 hover:text-slate-950 active:scale-95 active:bg-slate-200 motion-reduce:transform-none motion-reduce:transition-none"
+                    disabled={isSaving}
+                    onClick={() => {
+                      setLocalSetupStarted(false)
+                      setError(null)
+                    }}
+                    type="button"
+                  >
+                    <svg aria-hidden="true" className="size-6 fill-none stroke-current stroke-2" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="m15 18-6-6 6-6" />
+                    </svg>
+                  </button>
+                )}
                 <p className="inline-flex items-center gap-2 text-sm font-medium text-brand-600">
                   <span aria-hidden="true" className="size-1.5 rounded-full bg-blue-400" />
-                  2/3 · 보유 휴가
+                  {isServerMode ? '보유 휴가' : '2/3 · 보유 휴가'}
                 </p>
               </div>
               <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">지금 가지고 있는 휴가를 알려주세요</h1>

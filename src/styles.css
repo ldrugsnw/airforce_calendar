@@ -97,6 +97,126 @@ a {
   }
 }
 
+.service-login-hero {
+  --hero-inline-padding: 1.25rem;
+  padding-block: calc(1.75rem + env(safe-area-inset-top, 0px)) calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  padding-left: max(var(--hero-inline-padding), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--hero-inline-padding), env(safe-area-inset-right, 0px));
+}
+
+.service-login-hero .onboarding-hero-layout {
+  grid-template:
+    "copy" auto
+    "visual" auto
+    "actions" auto / minmax(0, 1fr);
+  gap: 1.25rem;
+  max-inline-size: 24rem;
+}
+
+.service-login-title {
+  font-size: clamp(1.5625rem, 7.1vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  word-break: keep-all;
+}
+
+.service-login-hero .onboarding-hero-visual {
+  aspect-ratio: 7 / 5;
+}
+
+.service-login-button {
+  background-color: #fff;
+  color: #0f172a;
+}
+
+@media (hover: hover) {
+  .service-login-button:enabled:hover {
+    background-color: #eaf2ff;
+  }
+}
+
+.service-login-button:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 4px;
+}
+
+.service-login-button:disabled {
+  background-color: #eff6ff;
+  color: #1e3a5f;
+  opacity: 1;
+}
+
+.service-login-mark {
+  color: #1d4ed8;
+}
+
+.service-login-status {
+  border-color: #694459;
+  background-color: #2b192c;
+  color: #fecaca;
+}
+
+@media (width < 48rem) {
+  .service-login-hero {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .service-login-hero .onboarding-hero-layout {
+    flex: 1 0 auto;
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .service-login-hero .onboarding-hero-visual {
+    align-self: center;
+  }
+
+  .service-login-hero .onboarding-hero-actions {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .service-login-status {
+    order: -1;
+    margin-block: 0 0.75rem;
+  }
+}
+
+@media (min-width: 48rem) {
+  .service-login-hero {
+    --hero-inline-padding: 2rem;
+    display: grid;
+    align-items: center;
+    padding-block: calc(2.5rem + env(safe-area-inset-top, 0px)) calc(2.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .service-login-hero .onboarding-hero-layout {
+    grid-template:
+      "copy visual" auto
+      "actions visual" auto / minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 1.25rem clamp(2rem, 5vw, 5rem);
+    max-inline-size: 62rem;
+  }
+
+  .service-login-title {
+    font-size: clamp(1.75rem, 3.5vw, 2.5rem);
+  }
+
+  .service-login-hero .onboarding-hero-copy {
+    align-self: end;
+  }
+
+  .service-login-hero .onboarding-hero-visual {
+    align-self: center;
+    aspect-ratio: 4 / 3;
+  }
+
+  .service-login-hero .onboarding-hero-actions {
+    align-self: start;
+    max-inline-size: 21rem;
+  }
+}
+
 .calendar-consolation {
   color: #422006;
 }
