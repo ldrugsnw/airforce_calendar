@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { App } from './App'
+import type { AuthStatus } from '../auth/authContext'
 import type { AppSnapshot, MutationResult } from '../server/appSnapshot'
 import { saveAppState, ONBOARDING_STORAGE_KEY } from '../store/appStorage'
 
 const mocks = vi.hoisted(() => ({
   load: vi.fn(), save: vi.fn(), plan: vi.fn(), migrate: vi.fn(), mutate: vi.fn(),
+  authStatus: 'authenticated' as AuthStatus,
   userId: '00000000-0000-4000-8000-000000000001',
 }))
 vi.mock('../server/supabaseClient', () => ({ isServerMode: true, supabase: null }))
@@ -18,7 +20,7 @@ vi.mock('../server/appRepository', async (original) => ({
 vi.mock('../auth/AuthProvider', async () => {
   const { AuthContext } = await import('../auth/authContext')
   return { AuthProvider: ({ children }: { children: React.ReactNode }) => (
-    <AuthContext value={{ status: 'authenticated', user: { id: mocks.userId } as never,
+    <AuthContext value={{ status: mocks.authStatus, user: mocks.authStatus === 'authenticated' ? { id: mocks.userId } as never : null,
       signInWithGoogle: async () => ({ ok: true }), signOut: async () => {} }}>
       {children}
     </AuthContext>
@@ -44,12 +46,16 @@ function completed(annual = 24, performance: number | null = 7): AppSnapshot {
   })
   return snapshot
 }
-function mount() { return render(<MemoryRouter><App /></MemoryRouter>) }
+const introduction = '공군 휴가, 받는 날부터 쓰는 날까지'
+const leaveSetup = '지금 가지고 있는 휴가를 알려주세요'
+const existingChoice = '기존 기록이 있어요'
+
+function mount(path = '/') { return render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>) }
 function days(label: string, value: number) {
   fireEvent.change(screen.getByRole('spinbutton', { name: `${label} 보유 일수` }), { target: { value: String(value) } })
 }
 async function start() {
-  fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
+  await screen.findByRole('heading', { name: leaveSetup })
   days('연가', 24)
   fireEvent.click(screen.getByRole('checkbox', { name: '성과제 등록' }))
   days('성과제', 7)
@@ -58,6 +64,7 @@ function submit() { fireEvent.click(screen.getByRole('button', { name: '이 휴�
 async function summary() { await screen.findByRole('heading', { name: '기본 휴가 설정을 완료했어요' }) }
 
 beforeEach(() => {
+  mocks.authStatus = 'authenticated'
   mocks.userId = '00000000-0000-4000-8000-000000000001'
   mocks.load.mockReset().mockResolvedValue(empty())
   mocks.save.mockReset()
@@ -114,8 +121,7 @@ describe('로그인 계정의 서버 온보딩', () => {
     corrected.leaveGrants[0].acquiredDate = '2026-09-01'
     mocks.plan.mockResolvedValue({ ok: true, snapshot: corrected })
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
-    fireEvent.click(screen.getByRole('button', { name: '기존 기록 이어 쓰기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '기존 기록 이어 쓰기' }))
     expect(screen.getByText(/획득일 9999-01-01/)).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: '연가 등록' })).toBeDisabled()
     expect(screen.getByLabelText('연가 획득일')).toHaveValue('')
@@ -133,15 +139,37 @@ describe('로그인 계정의 서버 온보딩', () => {
     ] })
   })
 
+  it('로그인 상태 확인 후 소개를 표시하고 로그인하면 휴가 설정으로 바로 이동한다', async () => {
+    mocks.authStatus = 'initializing'
+    const tree = <MemoryRouter><App /></MemoryRouter>
+    const view = render(tree)
+    expect(screen.getByRole('status')).toHaveTextContent('로그인 상태를 확인하는 중')
+    expect(screen.queryByRole('heading', { name: introduction })).not.toBeInTheDocument()
+
+    mocks.authStatus = 'unauthenticated'
+    view.rerender(<MemoryRouter><App /></MemoryRouter>)
+    expect(screen.getByRole('heading', { name: introduction })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Google 계정으로 시작하기' })).toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(mocks.load).not.toHaveBeenCalled()
+
+    mocks.authStatus = 'authenticated'
+    view.rerender(<MemoryRouter><App /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: leaveSetup })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: introduction })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '이전 단계로 돌아가기' })).not.toBeInTheDocument()
+  })
+
   it('서버 로딩이 끝나기 전에는 신규 사용자라고 판단하지 않는다', async () => {
     let resolve!: (snapshot: AppSnapshot) => void
     mocks.load.mockImplementation(() => new Promise<AppSnapshot>((done) => { resolve = done }))
     mount()
     expect(screen.getByRole('status')).toHaveTextContent('데이터를 불러오는 중')
-    expect(screen.queryByRole('button', { name: '내 휴가 설정하기' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: leaveSetup })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: introduction })).not.toBeInTheDocument()
     await waitFor(() => expect(mocks.load).toHaveBeenCalledOnce())
     await act(async () => resolve(empty()))
-    expect(await screen.findByRole('button', { name: '내 휴가 설정하기' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: leaveSetup })).toBeInTheDocument()
   })
 
   it('최초 저장·수정·선택 해제를 같은 서버 항목에 적용하고 달력으로 이동한다', async () => {
@@ -214,14 +242,19 @@ describe('로그인 계정의 서버 온보딩', () => {
     } finally { storage.mockRestore() }
   })
 
-  it.each(['기존 휴가', '이전 완료'])('%s가 있어도 새 온보딩 미완료 계정에는 소개부터 표시한다', async (kind) => {
+  it.each([
+    ['기존 휴가', existingChoice],
+    ['이전 완료', leaveSetup],
+  ])('%s가 있는 미완료 계정은 필요한 설정부터 시작한다', async (kind, heading) => {
     const snapshot = empty()
     if (kind === '기존 휴가') snapshot.leaveGrants = completed().leaveGrants
     if (kind === '이전 완료') snapshot.account.localMigrationCompletedAt = snapshot.syncedAt
     mocks.load.mockResolvedValue(snapshot)
     localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ version: 1, branch: 'air_force', leaveSetupCompletedAt: snapshot.syncedAt }))
     mount()
-    expect(await screen.findByRole('button', { name: '내 휴가 설정하기' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: introduction })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '소개로 돌아가기' })).not.toBeInTheDocument()
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })
 
@@ -232,6 +265,14 @@ describe('로그인 계정의 서버 온보딩', () => {
     mocks.load.mockResolvedValue(snapshot)
     mount()
     expect(await screen.findByRole('heading', { name: '홈' })).toBeInTheDocument()
+  })
+
+  it('설정 완료 계정은 원래 요청한 경로를 연다', async () => {
+    mocks.load.mockResolvedValue(completed())
+    mount('/calendar')
+    expect(await screen.findByRole('heading', { name: '달력' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: introduction })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: leaveSetup })).not.toBeInTheDocument()
   })
 
   it('이전 완료 계정의 기록이 비어 있어도 새 온보딩에서 휴가를 저장할 수 있다', async () => {
@@ -252,7 +293,7 @@ describe('로그인 계정의 서버 온보딩', () => {
     mocks.userId = '00000000-0000-4000-8000-000000000004'
     mocks.load.mockResolvedValue(empty())
     mount()
-    expect(await screen.findByRole('button', { name: '내 휴가 설정하기' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: leaveSetup })).toBeInTheDocument()
   })
 
   it('같은 계정의 인증 객체 갱신에는 입력을 유지하고 계정이 바뀌면 서버 상태부터 읽는다', async () => {
@@ -265,21 +306,22 @@ describe('로그인 계정의 서버 온보딩', () => {
     mocks.load.mockResolvedValue(empty())
     view.rerender(<MemoryRouter><App /></MemoryRouter>)
     expect(screen.getByRole('status')).toHaveTextContent('데이터를 불러오는 중')
-    expect(await screen.findByRole('button', { name: '내 휴가 설정하기' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: leaveSetup })).toBeInTheDocument()
+    expect(screen.getByRole('spinbutton', { name: '연가 보유 일수' })).toHaveValue(null)
     expect(mocks.load).toHaveBeenCalledTimes(2)
   })
 
-  it('기기 기록도 소개 후 이어 쓰기를 선택하고 입력·완료 흐름을 진행한다', async () => {
+  it('기기 기록을 바로 이어 쓰고 원본을 보존하며 설정을 완료한다', async () => {
     const local = { leaveGrants: completed().leaveGrants, leaveUsages: [], outings: [] }
     saveAppState(local)
     const before = localStorage.getItem('airforce-calendar:data')
     mocks.migrate.mockResolvedValue({ ok: true, snapshot: completed() })
     mocks.plan.mockResolvedValue({ ok: true, snapshot: completed() })
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
-    expect(screen.getByRole('heading', { name: '기존 기록이 있어요' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: existingChoice })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '기존 기록 이어 쓰기' }))
     expect(await screen.findByRole('spinbutton', { name: '연가 보유 일수' })).toHaveValue(24)
+    expect(screen.queryByRole('button', { name: '이전 단계로 돌아가기' })).not.toBeInTheDocument()
     expect(mocks.migrate).toHaveBeenCalledOnce()
     expect(localStorage.getItem('airforce-calendar:data')).toBe(before)
     submit(); await summary()
@@ -289,8 +331,7 @@ describe('로그인 계정의 서버 온보딩', () => {
     saveAppState({ leaveGrants: completed().leaveGrants, leaveUsages: [], outings: [] })
     const before = localStorage.getItem('airforce-calendar:data')
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
-    fireEvent.click(screen.getByRole('button', { name: '새로 설정하기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '새로 설정하기' }))
     expect(screen.getByRole('spinbutton', { name: '연가 보유 일수' })).toHaveValue(null)
     expect(mocks.migrate).not.toHaveBeenCalled()
     expect(localStorage.getItem('airforce-calendar:data')).toBe(before)
@@ -303,8 +344,7 @@ describe('로그인 계정의 서버 온보딩', () => {
     mocks.load.mockResolvedValue(snapshot)
     mocks.plan.mockResolvedValue({ ok: true, snapshot: completed(20, null) })
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
-    fireEvent.click(screen.getByRole('button', { name: '새로 설정하기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '새로 설정하기' }))
     expect(screen.getByRole('spinbutton', { name: '연가 보유 일수' })).toHaveValue(null)
     expect(screen.getByRole('spinbutton', { name: '성과제 보유 일수' })).toHaveValue(null)
     expect(mocks.plan).not.toHaveBeenCalled()
@@ -334,8 +374,7 @@ describe('로그인 계정의 서버 온보딩', () => {
     snapshot.leaveGrants.push(second, reward)
     mocks.load.mockResolvedValue(snapshot)
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
-    fireEvent.click(screen.getByRole('button', { name: '기존 기록 이어 쓰기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '기존 기록 이어 쓰기' }))
     expect(screen.getByRole('spinbutton', { name: '연가 1 보유 일수' })).toHaveValue(24)
     expect(screen.getByRole('spinbutton', { name: '연가 2 보유 일수' })).toHaveValue(10)
     expect(screen.getByText('그대로 유지되는 휴가: 포상휴가 3일')).toBeInTheDocument()
@@ -352,8 +391,7 @@ describe('로그인 계정의 서버 온보딩', () => {
       createdAt: snapshot.syncedAt, updatedAt: snapshot.syncedAt }]
     mocks.load.mockResolvedValue(snapshot)
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
-    fireEvent.click(screen.getByRole('button', { name: '기존 기록 이어 쓰기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '기존 기록 이어 쓰기' }))
     days('연가', 2); submit()
     expect(screen.getByRole('alert')).toHaveTextContent('사용·예정 3일 이상')
     fireEvent.click(screen.getByRole('checkbox', { name: '연가 등록' })); submit()
@@ -369,8 +407,7 @@ describe('로그인 계정의 서버 온보딩', () => {
     mocks.plan.mockImplementationOnce(() => new Promise<MutationResult>((done) => { resolve = done }))
       .mockResolvedValueOnce({ ok: true, snapshot: completed(20, 7) })
     mount()
-    fireEvent.click(await screen.findByRole('button', { name: '내 휴가 설정하기' }))
-    fireEvent.click(screen.getByRole('button', { name: '기존 기록 이어 쓰기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '기존 기록 이어 쓰기' }))
     days('연가', 20); submit()
     const confirm = screen.getByRole('button', { name: '변경 내용을 확인했고 저장합니다' })
     fireEvent.click(confirm); fireEvent.click(confirm)
@@ -388,6 +425,7 @@ describe('로그인 계정의 서버 온보딩', () => {
     mount()
     expect(await screen.findByRole('heading', { name: '홈' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('읽기 전용')
-    expect(screen.queryByRole('button', { name: '내 휴가 설정하기' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: leaveSetup })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: existingChoice })).not.toBeInTheDocument()
   })
 })
